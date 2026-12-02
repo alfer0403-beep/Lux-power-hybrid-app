@@ -2056,7 +2056,8 @@ jobs:
 
             var dFrom by remember{mutableStateOf(LocalDate.now().withDayOfMonth(1).toString())}
             var dTo by remember{mutableStateOf(LocalDate.now().toString())}
-            var tab by remember{mutableStateOf(if(sp.getString("landing","live")=="beauty") 1 else 0)}
+            var hDay by remember{mutableStateOf(LocalDate.now().toString())} // CHANGED: single-day history lookup state
+            var tab by remember{mutableStateOf(0)} // CHANGED: beauty tab removed
             var sel by remember{mutableStateOf(0)}
             val ctx=LocalContext.current
             val pick=rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()){ uri->
@@ -2123,15 +2124,30 @@ jobs:
                       Box(Modifier.fillMaxWidth(maxOf(x.soc/100f,0.01f)).fillMaxHeight().background(Brush.horizontalGradient(listOf(CYAN,GREEN)))) }
                     Text("Charge ${"%.1f".format(x.chgDay)} kWh \u00B7 discharge ${"%.1f".format(x.dischgDay)} kWh today",fontSize=11.sp,color=DIM,modifier=Modifier.padding(top=8.dp))
                   }
+                  Section("DAY LOOKUP (HISTORY SEARCH)",I_HIS,BLUE,expanded=false,summary=hDay){ // CHANGED: per-day history search card, mirrors Bill Compare
+                    Row(Modifier.fillMaxWidth().padding(bottom=8.dp),Arrangement.spacedBy(6.dp)){
+                      listOf("Today" to 0L,"Yesterday" to 1L,"7 d ago" to 7L,"30 d ago" to 30L).forEach{ (t,off)->
+                        OutlinedButton({ hDay=LocalDate.now().minusDays(off).toString() },
+                          Modifier.weight(1f),contentPadding=PaddingValues(2.dp)){Text(t,fontSize=11.sp)} } }
+                    OutlinedTextField(hDay,{hDay=it},label={Text("Date (yyyy-mm-dd)")},singleLine=true,modifier=Modifier.fillMaxWidth())
+                    val hRiX=sp.getString("ri","0.25")!!.toDoubleOrNull()?:0.0; val hReX=sp.getString("re","0.10")!!.toDoubleOrNull()?:0.0; val hCurX=sp.getString("cu","$")!!
+                    val hd=runCatching{LocalDate.parse(hDay)}.getOrNull()
+                    if(hd!=null){
+                      val hr=period(hd,hd,hRiX,hReX); val hs=hr.s
+                      Spacer(Modifier.height(8.dp))
+                      Row(Modifier.fillMaxWidth(),Arrangement.spacedBy(8.dp)){
+                        Kpi("YIELD",hs[0],AMBER,I_SOL,Modifier.weight(1f),"kWh",1); Kpi("USED",hs[1],VIOLET,I_HOME,Modifier.weight(1f),"kWh",1); Kpi("IMPORT",hs[2],BLUE,I_GRID,Modifier.weight(1f),"kWh",1) }
+                      Spacer(Modifier.height(8.dp))
+                      Row(Modifier.fillMaxWidth(),Arrangement.spacedBy(8.dp)){
+                        Kpi("EXPORT",hs[3],CYAN,I_GRID,Modifier.weight(1f),"kWh",1); Kpi("NET IMPORT",hs[2]-hs[3],AMBER,I_GRID,Modifier.weight(1f),"kWh",1); Kpi("NET COST",hs[6]-hs[7],GREEN,I_SOL,Modifier.weight(1f),hCurX,2) }
+                      Text((if(hr.exact>0) "Exact recorded/imported day." else if(hr.est>0) "Estimated from that month's totals." else "No data for this day."),fontSize=11.sp,color=DIM,modifier=Modifier.padding(top=8.dp))
+                    } else Text("Enter a date as yyyy-mm-dd.",fontSize=11.sp,color=RED,modifier=Modifier.padding(top=8.dp))
+                  }
                   }
                   Spacer(Modifier.height(4.dp))
                 } else if(tab==1){
-                  val bx=live?:DEMO[0].second
-                  BeautyView(bx,Store.runtime,LocalConfiguration.current.screenHeightDp.dp*0.78f)
-                } else if(tab==2){
                   ExtrasTab(sp){wall=true}
                 } else {
-                  LandingCard(sp)
                   AppearanceCard(sp)
                   IconPackCard(sp)
                   PrefField(sp,"brand","Brand shown on the main screen","LuxPower")
@@ -2167,9 +2183,8 @@ jobs:
               }
               Row(Modifier.fillMaxWidth().background(DEEP).navigationBarsPadding()){
                 NavItem("Live",I_LIVE,tab==0,Modifier.weight(1f)){tab=0}
-                NavItem("Beauty",I_SOL,tab==1,Modifier.weight(1f)){tab=1}
-                NavItem("Extras",I_EXTRA,tab==2,Modifier.weight(1f)){tab=2}
-                NavItem("Settings",I_SET,tab==3,Modifier.weight(1f)){tab=3} }
+                NavItem("Extras",I_EXTRA,tab==1,Modifier.weight(1f)){tab=1}
+                NavItem("Settings",I_SET,tab==2,Modifier.weight(1f)){tab=2} }
             }
             if(wall) WallScreen(Store.d?:DEMO[0].second,Store.runtime){wall=false}
             }
