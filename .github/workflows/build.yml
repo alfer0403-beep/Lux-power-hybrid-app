@@ -637,7 +637,6 @@ jobs:
           import android.view.WindowManager
           import androidx.activity.compose.rememberLauncherForActivityResult
           import androidx.activity.result.contract.ActivityResultContracts
-          import androidx.compose.foundation.Canvas
           import androidx.compose.foundation.background
           import androidx.compose.foundation.clickable
           import androidx.compose.foundation.layout.*
@@ -648,18 +647,10 @@ jobs:
           import androidx.compose.runtime.*
           import androidx.compose.ui.Alignment
           import androidx.compose.ui.Modifier
-          import androidx.compose.ui.draw.clip
-          import androidx.compose.ui.geometry.CornerRadius
-          import androidx.compose.ui.geometry.Offset
-          import androidx.compose.ui.geometry.Size
           import androidx.compose.ui.graphics.Color
           import androidx.compose.ui.platform.LocalContext
-          import androidx.compose.ui.text.TextStyle
-          import androidx.compose.ui.text.drawText
           import androidx.compose.ui.text.font.FontFamily
           import androidx.compose.ui.text.font.FontWeight
-          import androidx.compose.ui.text.rememberTextMeasurer
-          import androidx.compose.ui.text.style.TextAlign
           import androidx.compose.ui.unit.dp
           import androidx.compose.ui.unit.sp
           import kotlinx.coroutines.Dispatchers
@@ -801,70 +792,6 @@ jobs:
               Text(txt+(o.socAt?.let{" - about $it% at sunrise"}?:""),fontSize=13.sp,color=if(bad) RED else GREEN) }
           }
 
-          /** Simple monthly bars: generation (amber) vs consumption (violet), oldest to newest. */
-          @Composable fun MonthBars(rows:List<Pair<String,List<Double>>>){
-            if(rows.isEmpty()){ Text("Needs at least one recorded or imported month.",fontSize=12.sp,color=DIM); return }
-            val tm=rememberTextMeasurer()
-            val mx=maxOf(1.0,rows.maxOf{ maxOf(it.second[0],it.second[1]) })
-            Canvas(Modifier.fillMaxWidth().height(120.dp)){
-              val w=size.width; val h=size.height; val n=rows.size; val base=h-20.dp.toPx(); val bw=(w/n)*0.28f
-              rows.forEachIndexed{ i,(key,v)->
-                val cx=i*(w/n)+w/n/2
-                val gh=(v[0]/mx*base).toFloat().coerceAtLeast(0f); val ch=(v[1]/mx*base).toFloat().coerceAtLeast(0f)
-                drawRoundRect(AMBER,Offset(cx-bw-2.dp.toPx(),base-gh),Size(bw,gh),CornerRadius(2.dp.toPx()))
-                drawRoundRect(VIOLET,Offset(cx+2.dp.toPx(),base-ch),Size(bw,ch),CornerRadius(2.dp.toPx()))
-                val lab=key.substring(5,7)
-                val m=tm.measure(lab,TextStyle(color=DIM,fontSize=9.sp,fontFamily=FontFamily.Monospace))
-                drawText(m,topLeft=Offset(cx-m.size.width/2f,h-16.dp.toPx())) }
-            }
-            Row(Modifier.padding(top=4.dp),Arrangement.spacedBy(14.dp)){
-              Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(4.dp)){ Box(Modifier.size(8.dp).clip(RoundedCornerShape(2.dp)).background(AMBER)); Text("Generation",fontSize=10.sp,color=DIM) }
-              Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(4.dp)){ Box(Modifier.size(8.dp).clip(RoundedCornerShape(2.dp)).background(VIOLET)); Text("Consumption",fontSize=10.sp,color=DIM) }
-            }
-          }
-
-          /** The main place to use your recorded/imported history: lifetime totals, a month-by-month chart, a 12-month
-           *  extrapolation and a straight-line battery health projection. Firms up the more months you have logged. */
-          @Composable fun ColumnScope.YearInDataCard(sp:SharedPreferences){
-            val cur=sp.getString("cu","$")!!
-            val ri=sp.getString("ri","0.25")!!.toDoubleOrNull()?:0.0; val re=sp.getString("re","0.10")!!.toDoubleOrNull()?:0.0
-            val x=Store.d?:DEMO[0].second
-            val mt=monthTable(ri,re)
-            val proj=annualOutlook(ri,re)
-            val soh=sohProjection()
-            Section("YOUR DATA: HISTORY & PROJECTIONS",I_HIS,AMBER,expanded=true,summary=if(mt.isNotEmpty()) "${mt.size} mo recorded" else ""){
-              if(mt.isEmpty()) Text("Nothing recorded yet. Keep the app running in the background, and import Home Assistant history in Settings to build this up faster.",fontSize=12.sp,color=AMBER)
-              else{
-                Text("Lifetime (since setup)",fontSize=12.sp,fontWeight=FontWeight.SemiBold,color=WHITE)
-                Row(Modifier.fillMaxWidth().padding(top=6.dp),Arrangement.spacedBy(8.dp)){
-                  Kpi("GENERATION",x.totGen,AMBER,I_SOL,Modifier.weight(1f),"kWh",0); Kpi("EXPORT",x.totExp,CYAN,I_GRID,Modifier.weight(1f),"kWh",0); Kpi("IMPORT",x.totImp,BLUE,I_GRID,Modifier.weight(1f),"kWh",0) }
-                Spacer(Modifier.height(8.dp))
-                Row(Modifier.fillMaxWidth(),Arrangement.spacedBy(8.dp)){
-                  Kpi("BAT CHARGE",x.totChg,GREEN,I_BAT,Modifier.weight(1f),"kWh",0); Kpi("BAT DISCHARGE",x.totDis,GREEN,I_BAT,Modifier.weight(1f),"kWh",0) }
-
-                Text("Month by month (${mt.size} recorded)",fontSize=12.sp,fontWeight=FontWeight.SemiBold,color=WHITE,modifier=Modifier.padding(top=16.dp))
-                MonthBars(mt.take(12).reversed())
-
-                if(proj!=null){
-                  Text(if(proj.full) "Next 12 months, if it repeats the last 12" else "Next 12 months, extrapolated from ${proj.months} recorded month(s)",
-                    fontSize=12.sp,fontWeight=FontWeight.SemiBold,color=WHITE,modifier=Modifier.padding(top=16.dp))
-                  Row(Modifier.fillMaxWidth().padding(top=6.dp),Arrangement.spacedBy(8.dp)){
-                    Kpi("GENERATION",proj.gen,AMBER,I_SOL,Modifier.weight(1f),"kWh",0); Kpi("CONSUMPTION",proj.cons,VIOLET,I_HOME,Modifier.weight(1f),"kWh",0)
-                    Kpi("NET COST",proj.cost,if(proj.cost<=0) GREEN else AMBER,I_GRID,Modifier.weight(1f),cur,0) }
-                  Text(if(proj.full) "Based on the last 12 recorded or imported months, exactly." else "Scaled up from ${proj.months} month(s) of data \u2013 this firms up as more months are logged.",fontSize=11.sp,color=DIM,modifier=Modifier.padding(top=6.dp))
-                }
-
-                if(soh!=null){
-                  Text("Battery health projection",fontSize=12.sp,fontWeight=FontWeight.SemiBold,color=WHITE,modifier=Modifier.padding(top=16.dp))
-                  Text("State of health ${"%.1f".format(soh.now)}%, changing about ${"%.1f".format(soh.perYear)} pts/year."+
-                    (if(soh.yearsTo80!=null) " At this rate it reaches 80% in roughly ${"%.1f".format(soh.yearsTo80)} years." else ""),
-                    fontSize=12.sp,color=if(soh.perYear< -1.0) AMBER else WHITE,modifier=Modifier.padding(top=6.dp))
-                  Text("A straight line through your earliest vs most recent readings \u2013 real degradation isn't linear, so treat this as a rough guide, not a warranty claim.",fontSize=11.sp,color=DIM,modifier=Modifier.padding(top=4.dp))
-                } else if(mt.size>=2) Text("Battery health projection needs about 3 weeks of recorded SOH readings.",fontSize=11.sp,color=DIM,modifier=Modifier.padding(top=14.dp))
-              }
-            }
-          }
-
           @Composable fun ColumnScope.ExtrasTab(sp:SharedPreferences,onWall:()->Unit){
             val ctx=LocalContext.current; val scope=rememberCoroutineScope()
             val live=Store.d
@@ -887,41 +814,6 @@ jobs:
             if(soc<80) issues.add("battery at $soc%")
             if(noSunH<24) issues.add("only about $noSunH h of backup without sun")
             if(tmrw!=null&&usual!=null&&tmrw<0.5*usual) issues.add("low sun forecast tomorrow")
-            val x=live?:DEMO[0].second
-            var dFrom by remember{mutableStateOf(LocalDate.now().withDayOfMonth(1).toString())}
-            var dTo by remember{mutableStateOf(LocalDate.now().toString())}
-
-            YearInDataCard(sp)
-
-            val fsum=fr?.rows?.firstOrNull()?.let{ "Today "+"%.0f".format(it.prod)+" kWh \u00B7 net "+"%+.0f".format(it.net) }?:""
-            Section("SOLAR FORECAST (7 DAYS)",I_SOL,AMBER,summary=fsum){
-              if(fr==null) Text("Loading forecast\u2026 (needs internet). Check latitude and longitude in Settings.",fontSize=12.sp,color=DIM)
-              else{
-                if(!coords) Text("Sample forecast \u2013 add your latitude and longitude in Settings.",fontSize=12.sp,color=AMBER,modifier=Modifier.padding(bottom=8.dp))
-                val f=fr
-                if(f.rows.size>=2){
-                  val nv={n:Double->(if(n<0) "-" else "")+cur+"%.0f".format(Math.abs(if(n>=0) n*re else n*ri))}
-                  Row(Modifier.fillMaxWidth(),Arrangement.spacedBy(8.dp)){
-                    Kpi("TODAY NET",f.rows[0].net,if(f.rows[0].net>=0) CYAN else RED,I_GRID,Modifier.weight(1f),"kWh",1)
-                    Kpi("TOMORROW NET",f.rows[1].net,if(f.rows[1].net>=0) CYAN else RED,I_GRID,Modifier.weight(1f),"kWh",1)
-                    Kpi("7-DAY NET",f.rows.sumOf{it.net},if(f.rows.sumOf{it.net}>=0) CYAN else RED,I_GRID,Modifier.weight(1f),"kWh",0) }
-                  Spacer(Modifier.height(10.dp))
-                  val mp=maxOf(1.0,f.rows.maxOf{it.prod})
-                  Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
-                    Text("Day",fontSize=10.sp,color=DIM,modifier=Modifier.width(52.dp)); Text("Production (kWh)",fontSize=10.sp,color=DIM,modifier=Modifier.weight(1f))
-                    Text("Net kWh",fontSize=10.sp,color=DIM,textAlign=TextAlign.End,modifier=Modifier.width(54.dp)); Text("Value",fontSize=10.sp,color=DIM,textAlign=TextAlign.End,modifier=Modifier.width(54.dp)) }
-                  f.rows.forEach{ r->
-                    Row(Modifier.fillMaxWidth().padding(vertical=4.dp),verticalAlignment=Alignment.CenterVertically){
-                      Text(LocalDate.parse(r.date).format(DateTimeFormatter.ofPattern("EEE d")),fontSize=11.sp,color=WHITE,modifier=Modifier.width(52.dp))
-                      Box(Modifier.weight(1f).height(6.dp).clip(RoundedCornerShape(3.dp)).background(TRACK)){ Box(Modifier.fillMaxWidth((r.prod/mp).toFloat().coerceIn(0.02f,1f)).fillMaxHeight().background(AMBER)) }
-                      Text("%.0f".format(r.prod),fontSize=11.sp,fontFamily=FontFamily.Monospace,color=AMBER,textAlign=TextAlign.End,modifier=Modifier.width(34.dp))
-                      Text("%+.0f".format(r.net),fontSize=11.sp,fontFamily=FontFamily.Monospace,color=if(r.net>=0) CYAN else RED,textAlign=TextAlign.End,modifier=Modifier.width(54.dp))
-                      Text(nv(r.net),fontSize=11.sp,fontFamily=FontFamily.Monospace,color=WHITE,textAlign=TextAlign.End,modifier=Modifier.width(54.dp)) } }
-                  if(live!=null) Text("Today so far: ${"%.1f".format(live.yld)} kWh of ${"%.0f".format(f.rows[0].prod)} forecast.",fontSize=12.sp,color=WHITE,modifier=Modifier.padding(top=8.dp))
-                  Text("Production = ${"%.1f".format(f.k)} kWh per kWh/m\u00B2 of sun (${f.note}${if(f.n>0) ", fit \u00B1"+(f.err*100).toInt()+"%" else ""}). Net export = production \u2212 typical use (${"%.0f".format(f.cons)} kWh/day) \u2212 battery charging (${"%.1f".format(f.bat)} kWh/day). The model re-learns as more days are recorded.",fontSize=11.sp,color=DIM,modifier=Modifier.padding(top=6.dp))
-                }
-              }
-            }
 
             Section("SUNRISE OUTLOOK (IF THE GRID FAILS)",I_SOL,AMBER,expanded=true){
               Text("Battery $soc%, reserve $res%. Uses your usual load for each hour and the hourly sun forecast.",fontSize=11.sp,color=DIM)
@@ -1004,17 +896,6 @@ jobs:
               else Text("Cell spread trend needs 4 or more recorded days.",fontSize=11.sp,color=DIM,modifier=Modifier.padding(top=8.dp))
             }
 
-            Section("BATTERY DIAGNOSTICS",I_BAT,GREEN){
-              Row(Modifier.fillMaxWidth(),Arrangement.spacedBy(8.dp)){
-                Kpi("BAT TEMP",x.tBat,AMBER,I_TMP,Modifier.weight(1f),"\u00B0C",0); Kpi("INV TEMP",x.tInv,AMBER,I_TMP,Modifier.weight(1f),"\u00B0C",0)
-                Kpi("SOH",x.soh.toDouble(),GREEN,I_BAT,Modifier.weight(1f),"%",0); Kpi("CYCLES",x.cycles.toDouble(),GREEN,I_BAT,Modifier.weight(1f),"cycles",0) }
-              Spacer(Modifier.height(8.dp))
-              Row(Modifier.fillMaxWidth(),Arrangement.spacedBy(8.dp)){
-                Kpi("CELL MAX",x.cellMaxV,CYAN,I_BAT,Modifier.weight(1f),"V",3); Kpi("CELL MIN",x.cellMinV,CYAN,I_BAT,Modifier.weight(1f),"V",3)
-                Kpi("DELTA",(x.cellMaxV-x.cellMinV)*1000,AMBER,I_BAT,Modifier.weight(1f),"mV",0) }
-              Text("Cell temperature ${"%.1f".format(x.cellTMin)} to ${"%.1f".format(x.cellTMax)} \u00B0C",fontSize=11.sp,color=DIM,modifier=Modifier.padding(top=8.dp))
-            }
-
             HealthTrendsCard(sp)
 
             Section("BILL ESTIMATOR & TIME-OF-USE",I_GRID,BLUE){
@@ -1036,38 +917,6 @@ jobs:
                 Kpi("SO FAR",soFar,BLUE,I_GRID,Modifier.weight(1f),cur,2); Kpi("PROJECTED",proj,AMBER,I_GRID,Modifier.weight(1f),cur,2)
                 Kpi("LAST MONTH",lastM?:0.0,GREEN,I_GRID,Modifier.weight(1f),cur,2) }
               Text("Month to date: import ${"%.0f".format(pr[2])} kWh, export ${"%.0f".format(pr[3])} kWh."+(if(share!=null&&rp>0) " Peak hours are ${(share*100).toInt()}% of your imports (last 7 days), so the import rate is blended." else "")+" Projection assumes the last 7 days continue. Last month comes from your imported Home Assistant data.",fontSize=11.sp,color=DIM,modifier=Modifier.padding(top=8.dp))
-            }
-
-            Section("SAVINGS TODAY",I_SOL,GREEN){
-              Row(Modifier.fillMaxWidth(),Arrangement.spacedBy(8.dp)){
-                Kpi("SAVED",x.cons*ri-(x.impDay*ri-x.expDay*re),GREEN,I_SOL,Modifier.weight(1f),cur,2)
-                Kpi("GRID COST",x.impDay*ri,BLUE,I_GRID,Modifier.weight(1f),cur,2)
-                Kpi("EXPORT CREDIT",x.expDay*re,CYAN,I_GRID,Modifier.weight(1f),cur,2) }
-              Text("Saved = what your consumption would cost at the import rate, minus grid cost, plus export credit. Set rates in Settings.",fontSize=11.sp,color=DIM,modifier=Modifier.padding(top=8.dp))
-            }
-
-            Section("BILL COMPARE (CUSTOM RANGE)",I_GRID,BLUE){
-              Row(Modifier.fillMaxWidth().padding(bottom=8.dp),Arrangement.spacedBy(6.dp)){
-                listOf("This month","Last month","Last 7 d","Last 30 d").forEachIndexed{i,t->
-                  OutlinedButton({ val n=LocalDate.now()
-                    when(i){ 0->{dFrom=n.withDayOfMonth(1).toString();dTo=n.toString()}
-                      1->{val lm=n.minusMonths(1);dFrom=lm.withDayOfMonth(1).toString();dTo=lm.withDayOfMonth(lm.lengthOfMonth()).toString()}
-                      2->{dFrom=n.minusDays(6).toString();dTo=n.toString()} else->{dFrom=n.minusDays(29).toString();dTo=n.toString()} } },
-                    Modifier.weight(1f),contentPadding=PaddingValues(2.dp)){Text(t,fontSize=11.sp)} } }
-              Row(Modifier.fillMaxWidth(),Arrangement.spacedBy(8.dp)){
-                OutlinedTextField(dFrom,{dFrom=it},label={Text("From (yyyy-mm-dd)")},singleLine=true,modifier=Modifier.weight(1f))
-                OutlinedTextField(dTo,{dTo=it},label={Text("To")},singleLine=true,modifier=Modifier.weight(1f)) }
-              val f=runCatching{LocalDate.parse(dFrom)}.getOrNull(); val t=runCatching{LocalDate.parse(dTo)}.getOrNull()
-              if(f!=null&&t!=null&&!t.isBefore(f)){
-                val r=period(f,t,ri,re); val s=r.s
-                Spacer(Modifier.height(8.dp))
-                Row(Modifier.fillMaxWidth(),Arrangement.spacedBy(8.dp)){
-                  Kpi("IMPORT",s[2],BLUE,I_GRID,Modifier.weight(1f),"kWh",1); Kpi("EXPORT",s[3],CYAN,I_GRID,Modifier.weight(1f),"kWh",1); Kpi("NET IMPORT",s[2]-s[3],AMBER,I_GRID,Modifier.weight(1f),"kWh",1) }
-                Spacer(Modifier.height(8.dp))
-                Row(Modifier.fillMaxWidth(),Arrangement.spacedBy(8.dp)){
-                  Kpi("GENERATION",s[0],AMBER,I_SOL,Modifier.weight(1f),"kWh",1); Kpi("CONSUMPTION",s[1],VIOLET,I_HOME,Modifier.weight(1f),"kWh",1); Kpi("NET COST",s[6]-s[7],GREEN,I_SOL,Modifier.weight(1f),cur,2) }
-                Text("Days counted: ${r.exact} exact"+(if(r.est>0) ", ${r.est} estimated from monthly totals" else "")+(if(r.miss>0) ", ${r.miss} with no data" else "")+". Cost uses your imported bill data where available.",fontSize=11.sp,color=DIM,modifier=Modifier.padding(top=8.dp))
-              } else Text("Enter dates as yyyy-mm-dd, with the end on or after the start.",fontSize=11.sp,color=RED,modifier=Modifier.padding(top=8.dp))
             }
 
             val bw=if(src!=null&&fr!=null) bestWindow(src,fr.k,prof) else null
@@ -1158,20 +1007,6 @@ jobs:
             Daily.days.forEach{ (d,v)-> val k=d.substring(0,7); if(!m.containsKey(k)){ val a=acc.getOrPut(k){DoubleArray(8)}; for(i in 0..5) a[i]+=v[i] } }
             acc.forEach{ (k,a)-> a[6]=a[2]*ri; a[7]=a[3]*re; m[k]=a.toList() }
             return m.entries.sortedByDescending{it.key}.map{ Pair(it.key,it.value) }
-          }
-
-          class AnnualProj(val months:Int,val full:Boolean,val gen:Double,val cons:Double,val imp:Double,val exp:Double,val cost:Double)
-          /** Extrapolates a full year from your recorded/imported history. With 12 or more complete months logged this is
-           *  simply your actual trailing year; with fewer, the average month is scaled up to 12 so you get an early estimate
-           *  that firms up as more months are recorded. */
-          fun annualOutlook(ri:Double,re:Double):AnnualProj?{
-            val ym=YearMonth.now().toString()
-            val mt=monthTable(ri,re).filter{it.first<ym}
-            if(mt.isEmpty()) return null
-            val trailing=mt.take(12); val n=trailing.size
-            val s=DoubleArray(8); trailing.forEach{(_,v)-> for(i in 0..7) s[i]+=v[i]}
-            val sc=12.0/n
-            return AnnualProj(n,n>=12,s[0]*sc,s[1]*sc,s[2]*sc,s[3]*sc,(s[6]-s[7])*sc)
           }
 
           class Period(val s:DoubleArray,val exact:Int,val est:Int,val miss:Int)
@@ -1394,20 +1229,6 @@ jobs:
               if(yest!=null&&prior.size>=3){ val a=prior.average()
                 Bullet("Yesterday you used ${fm(yest,1)} kWh, ${if(yest>=a) fm((yest/a-1)*100)+"% above" else fm((1-yest/a)*100)+"% below"} your previous week's average of ${fm(a,1)} kWh.") }
             }
-          }
-
-          class SohProj(val now:Double,val perYear:Double,val yearsTo80:Double?)
-          /** Straight-line trend through your earliest vs most recent recorded state-of-health readings, projected forward.
-           *  Needs at least 3 weeks between the first and last reading, and at least 10 readings, to be meaningful. */
-          fun sohProjection():SohProj?{
-            val pts=Daily.days.entries.filter{it.value.size>10&&it.value[10]>0}.sortedBy{it.key}
-            if(pts.size<10) return null
-            val span=java.time.temporal.ChronoUnit.DAYS.between(LocalDate.parse(pts.first().key),LocalDate.parse(pts.last().key))
-            if(span<21) return null
-            val early=pts.take(5).map{it.value[10]}.average(); val late=pts.takeLast(5).map{it.value[10]}.average()
-            val perYear=(late-early)/span*365.0
-            val years=if(perYear<-0.05) (late-80.0)/(-perYear) else null
-            return SohProj(late,perYear,years?.takeIf{it in 0.0..100.0})
           }
 
           @Composable fun TrendRow(label:String,now:String,note:String,ok:Boolean?){
@@ -1806,6 +1627,7 @@ jobs:
           import androidx.compose.foundation.background
           import androidx.compose.foundation.clickable
           import androidx.compose.foundation.layout.*
+          import androidx.compose.foundation.horizontalScroll
           import androidx.compose.foundation.rememberScrollState
           import androidx.compose.foundation.shape.RoundedCornerShape
           import androidx.compose.foundation.verticalScroll
@@ -1895,7 +1717,7 @@ jobs:
           @Composable fun Hero(x:Lux,rt:String){
             val t by rememberInfiniteTransition(label="f").animateFloat(0f,1f,infiniteRepeatable(tween(900,easing=LinearEasing)),label="p")
             val tm=rememberTextMeasurer()
-            Canvas(Modifier.fillMaxWidth().aspectRatio(358f/224f)){
+            Canvas(Modifier.fillMaxWidth().aspectRatio(358f/290f)){
               val k=size.width/358f
               fun P(a:Float,b:Float)=Offset(a*k,b*k)
               fun flow(a:Offset,b:Offset,on:Boolean,col:Color)=drawLine(if(on) col else LINE2,a,b,3f*k,
@@ -1909,21 +1731,24 @@ jobs:
               flow(P(179f,68f),P(179f,90f),x.pv>20,AMBER)
               if(x.gridOut>20) flow(P(119f,150f),P(100f,150f),true,CYAN) else flow(P(100f,150f),P(119f,150f),x.gridIn>20,BLUE)
               flow(P(239f,150f),P(258f,150f),x.load>20,VIOLET)
-              drawCircle(TRACK,66*k,c,style=Stroke(10*k))
-              drawArc(Brush.linearGradient(if(x.soc>20) listOf(CYAN,GREEN) else listOf(AMBER,RED),P(113f,84f),P(245f,216f)),-90f,360f*x.soc/100f,false,
-                c-Offset(66*k,66*k),Size(132*k,132*k),style=Stroke(10*k,cap=StrokeCap.Round))
-              drawCircle(DEEP,52*k,c); drawCircle(LINE,52*k,c,style=Stroke(k))
-              icon(I_BAT,GREEN,P(179f,110f),14*k)
-              label(tm,"${x.soc}%",179*k,132*k,21*k,WHITE,mono=true,bold=true,center=true)
+              drawCircle(TRACK,60*k,c,style=Stroke(10*k))
+              drawArc(Brush.linearGradient(if(x.soc>20) listOf(CYAN,GREEN) else listOf(AMBER,RED),P(119f,90f),P(239f,210f)),-90f,360f*x.soc/100f,false,
+                c-Offset(60*k,60*k),Size(120*k,120*k),style=Stroke(10*k,cap=StrokeCap.Round))
+              drawCircle(DEEP,46*k,c); drawCircle(LINE,46*k,c,style=Stroke(k))
+              icon(I_BAT,GREEN,P(179f,116f),16*k)
+              label(tm,"${x.soc}%",179*k,141*k,28*k,WHITE,mono=true,bold=true,center=true)
               val st=if(x.charge>20) "CHARGING "+kw(x.charge) else if(x.discharge>20) "DISCHARGING "+kw(x.discharge) else "IDLE \u00B7 0 W"
-              label(tm,st,179*k,151*k,8.5f*k,GREEN,center=true)
-              label(tm,"RUNTIME",179*k,166*k,7f*k,DIM,center=true)
-              label(tm,rt,179*k,180*k,10.5f*k,WHITE,mono=true,bold=true,center=true)
+              label(tm,st,179*k,167*k,9*k,GREEN,center=true)
               val gs="${x.vGrid.toInt()}V ${"%.1f".format(x.fGrid)}Hz"
               pill(84f,2f,190f,66f,AMBER,AMBER.copy(alpha=.12f),I_SOL,"SOLAR  (S1 \u00B7 S2 \u00B7 S3)",kw(x.pv),"${x.pv1} \u00B7 ${x.pv2} \u00B7 ${x.pv3} W",126f,18f)
               if(x.gridOut>20||x.gridIn<=20) pill(2f,118f,98f,64f,CYAN,CYAN.copy(alpha=.12f),I_GRID,"EXPORT",kw(x.gridOut),gs,34f,14f)
               else pill(2f,118f,98f,64f,BLUE,BLUE.copy(alpha=.12f),I_GRID,"IMPORT",kw(x.gridIn),gs,34f,14f)
               pill(258f,118f,98f,64f,VIOLET,VIOLET.copy(alpha=.12f),I_HOME,"HOME",kw(x.load),if(x.vEps>0) "${x.vEps.toInt()} V" else "\u2013 V",290f,14f)
+              drawRoundRect(DEEP,P(59f,232f),Size(240*k,46*k),CornerRadius(23*k))
+              drawRoundRect(LINE,P(59f,232f),Size(240*k,46*k),CornerRadius(23*k),style=Stroke(k))
+              icon(I_RUN,GREEN,P(88f,255f),22*k)
+              label(tm,"RUNTIME AT LOAD \u00B7 NO PV",196*k,243*k,9*k,DIM,center=true)
+              label(tm,rt,196*k,262*k,15*k,GREEN,mono=true,bold=true,center=true)
             }
           }
 
@@ -2035,6 +1860,79 @@ jobs:
               Ico(ic,c,22,act,act); Text(label,fontSize=11.sp,color=c,fontWeight=if(act) FontWeight.Bold else FontWeight.Normal) }
           }
 
+          enum class ChartKind{LINE,BAR,AREA,DONUT}
+
+          @Composable fun SingleLineChart(v:List<Float>,col:Color,ht:Dp=180.dp){
+            Canvas(Modifier.fillMaxWidth().height(ht)){
+              if(v.size<2) return@Canvas
+              val mx=v.maxOrNull()?:1f; val mn=minOf(0f,v.minOrNull()?:0f); val rng=maxOf(1f,mx-mn)
+              val path=Path()
+              v.forEachIndexed{i,y->
+                val px=size.width*i/(v.size-1); val py=size.height-(y-mn)/rng*size.height
+                if(i==0) path.moveTo(px,py) else path.lineTo(px,py) }
+              drawPath(path,col,style=Stroke(2.dp.toPx(),cap=StrokeCap.Round,join=StrokeJoin.Round))
+            }
+          }
+          @Composable fun BarChart(v:List<Float>,col:Color,ht:Dp=180.dp){
+            Canvas(Modifier.fillMaxWidth().height(ht)){
+              if(v.isEmpty()) return@Canvas
+              val mx=maxOf(1f,v.maxOf{ kotlin.math.abs(it) }); val n=v.size; val bw=size.width/n*0.7f
+              val zero=size.height/2f
+              v.forEachIndexed{i,y->
+                val h=kotlin.math.abs(y)/mx*zero; val cx=size.width*(i+0.5f)/n
+                drawRoundRect(col,Offset(cx-bw/2,if(y>=0) zero-h else zero),Size(bw,h),CornerRadius(3f))
+              }
+            }
+          }
+          @Composable fun AreaChart(v:List<Float>,col:Color,ht:Dp=180.dp){
+            Canvas(Modifier.fillMaxWidth().height(ht)){
+              if(v.size<2) return@Canvas
+              val mx=v.maxOrNull()?:1f; val mn=minOf(0f,v.minOrNull()?:0f); val rng=maxOf(1f,mx-mn)
+              val path=Path()
+              v.forEachIndexed{i,y->
+                val px=size.width*i/(v.size-1); val py=size.height-(y-mn)/rng*size.height
+                if(i==0) path.moveTo(px,py) else path.lineTo(px,py) }
+              val fill=Path(); fill.addPath(path); fill.lineTo(size.width,size.height); fill.lineTo(0f,size.height); fill.close()
+              drawPath(fill,col.copy(alpha=.3f))
+              drawPath(path,col,style=Stroke(2.dp.toPx()))
+            }
+          }
+          @Composable fun DonutChart(v:List<Float>,col:Color,ht:Dp=180.dp){
+            Canvas(Modifier.fillMaxWidth().height(ht)){
+              if(v.isEmpty()) return@Canvas
+              val pos=v.filter{it>0f}.sum(); val neg=-v.filter{it<0f}.sum(); val tot=maxOf(0.001f,pos+neg)
+              val c=Offset(size.width/2,size.height/2); val r=minOf(size.width,size.height)/2*0.8f
+              val sweepPos=360f*pos/tot
+              drawArc(col,-90f,sweepPos,false,topLeft=c-Offset(r,r),size=Size(r*2,r*2),style=Stroke(18.dp.toPx(),cap=StrokeCap.Round))
+              if(neg>0f) drawArc(RED,-90f+sweepPos,360f-sweepPos,false,topLeft=c-Offset(r,r),size=Size(r*2,r*2),style=Stroke(18.dp.toPx(),cap=StrokeCap.Round))
+            }
+          }
+
+          @Composable fun GraphExplorerCard(range:Int){
+            var metric by remember{ mutableStateOf(0) }
+            var kind by remember{ mutableStateOf(ChartKind.LINE) }
+            val cd=if(Store.d==null) DS else chartData(range)
+            val series=cd.getOrElse(metric){emptyList()}
+            Section("GRAPH EXPLORER",I_HIS,CSER[metric].second){
+              Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),Arrangement.spacedBy(6.dp)){
+                CSER.forEachIndexed{ i,e->
+                  Button({metric=i},contentPadding=PaddingValues(10.dp,4.dp),
+                    colors=ButtonDefaults.buttonColors(containerColor=if(metric==i) e.second else TILE,contentColor=if(metric==i) Color.Black else WHITE)){ Text(e.first,fontSize=12.sp) } } }
+              Row(Modifier.fillMaxWidth().padding(top=6.dp),Arrangement.spacedBy(6.dp)){
+                listOf(ChartKind.LINE to "Line",ChartKind.BAR to "Bar",ChartKind.AREA to "Area",ChartKind.DONUT to "Donut").forEach{ (k,t)->
+                  Button({kind=k},Modifier.weight(1f),contentPadding=PaddingValues(2.dp),
+                    colors=ButtonDefaults.buttonColors(containerColor=if(kind==k) CYAN else TILE,contentColor=if(kind==k) Color.Black else WHITE)){ Text(t,fontSize=11.sp) } } }
+              Spacer(Modifier.height(10.dp))
+              when(kind){
+                ChartKind.LINE->SingleLineChart(series,CSER[metric].second)
+                ChartKind.BAR->BarChart(series,CSER[metric].second)
+                ChartKind.AREA->AreaChart(series,CSER[metric].second)
+                ChartKind.DONUT->DonutChart(series,CSER[metric].second)
+              }
+              if(kind==ChartKind.DONUT) Text("Share of positive vs negative "+CSER[metric].first.lowercase()+" over the shown period.",fontSize=11.sp,color=DIM,modifier=Modifier.padding(top=8.dp))
+            }
+          }
+
           @Composable fun Screen(vm:Vm,sp:SharedPreferences){
             var host by remember{mutableStateOf(sp.getString("h","")!!)}
             var dl by remember{mutableStateOf(sp.getString("d","")!!)}
@@ -2056,8 +1954,7 @@ jobs:
 
             var dFrom by remember{mutableStateOf(LocalDate.now().withDayOfMonth(1).toString())}
             var dTo by remember{mutableStateOf(LocalDate.now().toString())}
-            var hDay by remember{mutableStateOf(LocalDate.now().toString())} // CHANGED: single-day history lookup state
-            var tab by remember{mutableStateOf(0)} // CHANGED: beauty tab removed
+            var tab by remember{mutableStateOf(if(sp.getString("landing","live")=="beauty") 1 else 0)}
             var sel by remember{mutableStateOf(0)}
             val ctx=LocalContext.current
             val pick=rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()){ uri->
@@ -2097,6 +1994,7 @@ jobs:
                   if(land) LandscapeBoard(x,rtx) else Card(Modifier.fillMaxWidth(),shape=RoundedCornerShape(22.dp),colors=CardDefaults.cardColors(containerColor=CARD)){ HeroOrScene(x,rtx) }
                   if(live!=null) Text(stateText(x.state),fontSize=12.sp,color=DIM)
                   if(Store.err.isNotEmpty()) Text(Store.err,fontSize=12.sp,color=AMBER)
+                  val ri=rimp.toDoubleOrNull()?:0.0; val re=rexp.toDoubleOrNull()?:0.0
                   if(!land){
                   Section("DAILY ENERGY",I_SOL,AMBER,expanded=true){
                     Row(Modifier.fillMaxWidth(),Arrangement.spacedBy(8.dp)){ Kpi("YIELD",x.yld,AMBER,I_SOL,Modifier.weight(1f)); Kpi("USED",x.cons,VIOLET,I_HOME,Modifier.weight(1f))
@@ -2124,30 +2022,95 @@ jobs:
                       Box(Modifier.fillMaxWidth(maxOf(x.soc/100f,0.01f)).fillMaxHeight().background(Brush.horizontalGradient(listOf(CYAN,GREEN)))) }
                     Text("Charge ${"%.1f".format(x.chgDay)} kWh \u00B7 discharge ${"%.1f".format(x.dischgDay)} kWh today",fontSize=11.sp,color=DIM,modifier=Modifier.padding(top=8.dp))
                   }
-                  Section("DAY LOOKUP (HISTORY SEARCH)",I_HIS,BLUE,expanded=false,summary=hDay){ // CHANGED: per-day history search card, mirrors Bill Compare
-                    Row(Modifier.fillMaxWidth().padding(bottom=8.dp),Arrangement.spacedBy(6.dp)){
-                      listOf("Today" to 0L,"Yesterday" to 1L,"7 d ago" to 7L,"30 d ago" to 30L).forEach{ (t,off)->
-                        OutlinedButton({ hDay=LocalDate.now().minusDays(off).toString() },
-                          Modifier.weight(1f),contentPadding=PaddingValues(2.dp)){Text(t,fontSize=11.sp)} } }
-                    OutlinedTextField(hDay,{hDay=it},label={Text("Date (yyyy-mm-dd)")},singleLine=true,modifier=Modifier.fillMaxWidth())
-                    val hRiX=sp.getString("ri","0.25")!!.toDoubleOrNull()?:0.0; val hReX=sp.getString("re","0.10")!!.toDoubleOrNull()?:0.0; val hCurX=sp.getString("cu","$")!!
-                    val hd=runCatching{LocalDate.parse(hDay)}.getOrNull()
-                    if(hd!=null){
-                      val hr=period(hd,hd,hRiX,hReX); val hs=hr.s
-                      Spacer(Modifier.height(8.dp))
-                      Row(Modifier.fillMaxWidth(),Arrangement.spacedBy(8.dp)){
-                        Kpi("YIELD",hs[0],AMBER,I_SOL,Modifier.weight(1f),"kWh",1); Kpi("USED",hs[1],VIOLET,I_HOME,Modifier.weight(1f),"kWh",1); Kpi("IMPORT",hs[2],BLUE,I_GRID,Modifier.weight(1f),"kWh",1) }
-                      Spacer(Modifier.height(8.dp))
-                      Row(Modifier.fillMaxWidth(),Arrangement.spacedBy(8.dp)){
-                        Kpi("EXPORT",hs[3],CYAN,I_GRID,Modifier.weight(1f),"kWh",1); Kpi("NET IMPORT",hs[2]-hs[3],AMBER,I_GRID,Modifier.weight(1f),"kWh",1); Kpi("NET COST",hs[6]-hs[7],GREEN,I_SOL,Modifier.weight(1f),hCurX,2) }
-                      Text((if(hr.exact>0) "Exact recorded/imported day." else if(hr.est>0) "Estimated from that month's totals." else "No data for this day."),fontSize=11.sp,color=DIM,modifier=Modifier.padding(top=8.dp))
-                    } else Text("Enter a date as yyyy-mm-dd.",fontSize=11.sp,color=RED,modifier=Modifier.padding(top=8.dp))
+                  GraphExplorerCard(range)
                   }
+                  val coords=sp.getString("lat","")!!.isNotBlank()&&sp.getString("lon","")!!.isNotBlank()
+                  val fsrc=Store.fc?:(if(!coords) sampleFc() else null)
+                  val fres=fsrc?.let{ forecast(it,kwpS.toDoubleOrNull()?:10.0) }
+                  val fsum=fres?.rows?.firstOrNull()?.let{ "Today "+"%.0f".format(it.prod)+" kWh \u00B7 net "+"%+.0f".format(it.net) }?:""
+                  Section("FORECAST",I_SOL,AMBER,summary=fsum){
+                    if(fres==null) Text("Loading forecast\u2026 (needs internet). Check latitude and longitude in Settings.",fontSize=12.sp,color=DIM)
+                    else{
+                      if(!coords) Text("Sample forecast \u2013 add your latitude and longitude in Settings.",fontSize=12.sp,color=AMBER,modifier=Modifier.padding(bottom=8.dp))
+                      val f=fres
+                      if(f.rows.size>=2){
+                        val nv={n:Double->(if(n<0) "-" else "")+cur+"%.0f".format(Math.abs(if(n>=0) n*re else n*ri))}
+                        Row(Modifier.fillMaxWidth(),Arrangement.spacedBy(8.dp)){
+                          Kpi("TODAY NET",f.rows[0].net,if(f.rows[0].net>=0) CYAN else RED,I_GRID,Modifier.weight(1f),"kWh",1)
+                          Kpi("TOMORROW NET",f.rows[1].net,if(f.rows[1].net>=0) CYAN else RED,I_GRID,Modifier.weight(1f),"kWh",1)
+                          Kpi("7-DAY NET",f.rows.sumOf{it.net},if(f.rows.sumOf{it.net}>=0) CYAN else RED,I_GRID,Modifier.weight(1f),"kWh",0) }
+                        Spacer(Modifier.height(10.dp))
+                        val mp=maxOf(1.0,f.rows.maxOf{it.prod})
+                        Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
+                          Text("Day",fontSize=10.sp,color=DIM,modifier=Modifier.width(52.dp)); Text("Production (kWh)",fontSize=10.sp,color=DIM,modifier=Modifier.weight(1f))
+                          Text("Net kWh",fontSize=10.sp,color=DIM,textAlign=TextAlign.End,modifier=Modifier.width(54.dp)); Text("Value",fontSize=10.sp,color=DIM,textAlign=TextAlign.End,modifier=Modifier.width(54.dp)) }
+                        f.rows.forEach{ r->
+                          Row(Modifier.fillMaxWidth().padding(vertical=4.dp),verticalAlignment=Alignment.CenterVertically){
+                            Text(LocalDate.parse(r.date).format(java.time.format.DateTimeFormatter.ofPattern("EEE d")),fontSize=11.sp,color=WHITE,modifier=Modifier.width(52.dp))
+                            Box(Modifier.weight(1f).height(6.dp).clip(RoundedCornerShape(3.dp)).background(TRACK)){ Box(Modifier.fillMaxWidth((r.prod/mp).toFloat().coerceIn(0.02f,1f)).fillMaxHeight().background(AMBER)) }
+                            Text("%.0f".format(r.prod),fontSize=11.sp,fontFamily=FontFamily.Monospace,color=AMBER,textAlign=TextAlign.End,modifier=Modifier.width(34.dp))
+                            Text("%+.0f".format(r.net),fontSize=11.sp,fontFamily=FontFamily.Monospace,color=if(r.net>=0) CYAN else RED,textAlign=TextAlign.End,modifier=Modifier.width(54.dp))
+                            Text(nv(r.net),fontSize=11.sp,fontFamily=FontFamily.Monospace,color=WHITE,textAlign=TextAlign.End,modifier=Modifier.width(54.dp)) } }
+                        if(live!=null) Text("Today so far: ${"%.1f".format(live.yld)} kWh of ${"%.0f".format(f.rows[0].prod)} forecast.",fontSize=12.sp,color=WHITE,modifier=Modifier.padding(top=8.dp))
+                        Text("Production = ${"%.1f".format(f.k)} kWh per kWh/m\u00B2 of sun (${f.note}${if(f.n>0) ", fit \u00B1"+(f.err*100).toInt()+"%" else ""}). Net export = production \u2212 typical use (${"%.0f".format(f.cons)} kWh/day) \u2212 battery charging (${"%.1f".format(f.bat)} kWh/day). The model re-learns as more days are recorded.",fontSize=11.sp,color=DIM,modifier=Modifier.padding(top=6.dp))
+                      }
+                    }
+                  }
+                  Section("BATTERY HEALTH",I_BAT,GREEN){
+                    Row(Modifier.fillMaxWidth(),Arrangement.spacedBy(8.dp)){
+                      Kpi("BAT TEMP",x.tBat,AMBER,I_TMP,Modifier.weight(1f),"\u00B0C",0); Kpi("INV TEMP",x.tInv,AMBER,I_TMP,Modifier.weight(1f),"\u00B0C",0)
+                      Kpi("SOH",x.soh.toDouble(),GREEN,I_BAT,Modifier.weight(1f),"%",0); Kpi("CYCLES",x.cycles.toDouble(),GREEN,I_BAT,Modifier.weight(1f),"cycles",0) }
+                    Spacer(Modifier.height(8.dp))
+                    Row(Modifier.fillMaxWidth(),Arrangement.spacedBy(8.dp)){
+                      Kpi("CELL MAX",x.cellMaxV,CYAN,I_BAT,Modifier.weight(1f),"V",3); Kpi("CELL MIN",x.cellMinV,CYAN,I_BAT,Modifier.weight(1f),"V",3)
+                      Kpi("DELTA",(x.cellMaxV-x.cellMinV)*1000,AMBER,I_BAT,Modifier.weight(1f),"mV",0) }
+                    Text("Cell temperature ${"%.1f".format(x.cellTMin)} to ${"%.1f".format(x.cellTMax)} \u00B0C",fontSize=11.sp,color=DIM,modifier=Modifier.padding(top=8.dp))
+                  }
+                  Section("BILL COMPARE",I_GRID,BLUE){
+                    Row(Modifier.fillMaxWidth().padding(bottom=8.dp),Arrangement.spacedBy(6.dp)){
+                      listOf("This month","Last month","Last 7 d","Last 30 d").forEachIndexed{i,t->
+                        OutlinedButton({ val n=LocalDate.now()
+                          when(i){ 0->{dFrom=n.withDayOfMonth(1).toString();dTo=n.toString()}
+                            1->{val lm=n.minusMonths(1);dFrom=lm.withDayOfMonth(1).toString();dTo=lm.withDayOfMonth(lm.lengthOfMonth()).toString()}
+                            2->{dFrom=n.minusDays(6).toString();dTo=n.toString()} else->{dFrom=n.minusDays(29).toString();dTo=n.toString()} } },
+                          Modifier.weight(1f),contentPadding=PaddingValues(2.dp)){Text(t,fontSize=11.sp)} } }
+                    Row(Modifier.fillMaxWidth(),Arrangement.spacedBy(8.dp)){
+                      OutlinedTextField(dFrom,{dFrom=it},label={Text("From (yyyy-mm-dd)")},singleLine=true,modifier=Modifier.weight(1f))
+                      OutlinedTextField(dTo,{dTo=it},label={Text("To")},singleLine=true,modifier=Modifier.weight(1f)) }
+                    val f=runCatching{LocalDate.parse(dFrom)}.getOrNull(); val t=runCatching{LocalDate.parse(dTo)}.getOrNull()
+                    if(f!=null&&t!=null&&!t.isBefore(f)){
+                      val r=period(f,t,ri,re); val s=r.s; val n=ChronoUnit.DAYS.between(f,t)+1
+                      Spacer(Modifier.height(8.dp))
+                      Row(Modifier.fillMaxWidth(),Arrangement.spacedBy(8.dp)){
+                        Kpi("IMPORT",s[2],BLUE,I_GRID,Modifier.weight(1f),"kWh",1); Kpi("EXPORT",s[3],CYAN,I_GRID,Modifier.weight(1f),"kWh",1); Kpi("NET IMPORT",s[2]-s[3],AMBER,I_GRID,Modifier.weight(1f),"kWh",1) }
+                      Spacer(Modifier.height(8.dp))
+                      Row(Modifier.fillMaxWidth(),Arrangement.spacedBy(8.dp)){
+                        Kpi("GENERATION",s[0],AMBER,I_SOL,Modifier.weight(1f),"kWh",1); Kpi("CONSUMPTION",s[1],VIOLET,I_HOME,Modifier.weight(1f),"kWh",1); Kpi("NET COST",s[6]-s[7],GREEN,I_SOL,Modifier.weight(1f),cur,2) }
+                      Text("Days counted: ${r.exact} exact"+(if(r.est>0) ", ${r.est} estimated from monthly totals" else "")+(if(r.miss>0) ", ${r.miss} with no data" else "")+". Cost uses your imported bill data where available.",fontSize=11.sp,color=DIM,modifier=Modifier.padding(top=8.dp))
+                    } else Text("Enter dates as yyyy-mm-dd, with the end on or after the start.",fontSize=11.sp,color=RED,modifier=Modifier.padding(top=8.dp))
+                  }
+                  Section("SAVINGS TODAY",I_SOL,GREEN){
+                    Row(Modifier.fillMaxWidth(),Arrangement.spacedBy(8.dp)){
+                      Kpi("SAVED",x.cons*ri-(x.impDay*ri-x.expDay*re),GREEN,I_SOL,Modifier.weight(1f),cur,2)
+                      Kpi("GRID COST",x.impDay*ri,BLUE,I_GRID,Modifier.weight(1f),cur,2)
+                      Kpi("EXPORT CREDIT",x.expDay*re,CYAN,I_GRID,Modifier.weight(1f),cur,2) }
+                    Text("Saved = what your consumption would cost at the import rate, minus grid cost, plus export credit. Set rates in Settings.",fontSize=11.sp,color=DIM,modifier=Modifier.padding(top=8.dp))
+                  }
+                  Section("ENERGY OVERVIEW (LIFETIME)",I_HIS,AMBER){
+                    Row(Modifier.fillMaxWidth(),Arrangement.spacedBy(8.dp)){
+                      Kpi("GENERATION",x.totGen,AMBER,I_SOL,Modifier.weight(1f),"kWh",0); Kpi("EXPORT",x.totExp,CYAN,I_GRID,Modifier.weight(1f),"kWh",0); Kpi("IMPORT",x.totImp,BLUE,I_GRID,Modifier.weight(1f),"kWh",0) }
+                    Spacer(Modifier.height(8.dp))
+                    Row(Modifier.fillMaxWidth(),Arrangement.spacedBy(8.dp)){
+                      Kpi("BAT CHARGE",x.totChg,GREEN,I_BAT,Modifier.weight(1f),"kWh",0); Kpi("BAT DISCHARGE",x.totDis,GREEN,I_BAT,Modifier.weight(1f),"kWh",0) }
                   }
                   Spacer(Modifier.height(4.dp))
                 } else if(tab==1){
+                  val bx=live?:DEMO[0].second
+                  BeautyView(bx,Store.runtime,LocalConfiguration.current.screenHeightDp.dp*0.78f)
+                } else if(tab==2){
                   ExtrasTab(sp){wall=true}
                 } else {
+                  LandingCard(sp)
                   AppearanceCard(sp)
                   IconPackCard(sp)
                   PrefField(sp,"brand","Brand shown on the main screen","LuxPower")
@@ -2183,8 +2146,9 @@ jobs:
               }
               Row(Modifier.fillMaxWidth().background(DEEP).navigationBarsPadding()){
                 NavItem("Live",I_LIVE,tab==0,Modifier.weight(1f)){tab=0}
-                NavItem("Extras",I_EXTRA,tab==1,Modifier.weight(1f)){tab=1}
-                NavItem("Settings",I_SET,tab==2,Modifier.weight(1f)){tab=2} }
+                NavItem("Beauty",I_SOL,tab==1,Modifier.weight(1f)){tab=1}
+                NavItem("Extras",I_EXTRA,tab==2,Modifier.weight(1f)){tab=2}
+                NavItem("Settings",I_SET,tab==3,Modifier.weight(1f)){tab=3} }
             }
             if(wall) WallScreen(Store.d?:DEMO[0].second,Store.runtime){wall=false}
             }
@@ -2706,7 +2670,7 @@ jobs:
                 Pos(k,4f,8f,124f,64f){ GlassCard(I_SOL,AMBER,"Solar","%,d W".format(x.pv),"$solarPct%  S1 ${x.pv1} · S2 ${x.pv2} · S3 ${x.pv3} W") }
                 Pos(k,232f,36f,124f,60f){ GlassCard(I_HOME,loadCol,"Load","%,d W".format(x.load),"$loadPct% of inverter") }
                 Pos(k,4f,100f,124f,64f){ GlassCard(I_GRID,gridCol,gridLabel,"%,d W".format(gridW),"$gridPct% of home","%.0f V · %.2f Hz".format(x.vGrid,x.fGrid)) }
-                Pos(k,116f,186f,128f,62f){ GlassCard(I_BAT,GREEN,"Battery","${x.soc}%","%.1f V | %.1f A".format(x.vBat,chgA),"$cap kWh \u00B7 runtime $rt") }
+                Pos(k,116f,186f,128f,62f){ GlassCard(I_BAT,GREEN,"Battery","${x.soc}%","%.1f V | %.1f A".format(x.vBat,chgA),"$cap kWh · $rt") }
               }
             }
           }
@@ -2813,7 +2777,7 @@ jobs:
                     "solar"->GlassCard(I_SOL,AMBER,"Solar","%,d W".format(x.pv),"S1 ${x.pv1} · S2 ${x.pv2} · S3 ${x.pv3} W","$solarPct% of inverter")
                     "load"->GlassCard(I_HOME,loadCol,"Load","%,d W".format(x.load),"$loadPct% of inverter")
                     "grid"->GlassCard(I_GRID,gridCol,gridLabel,"%,d W".format(gridW),"$gridPct% of home","%.0f V · %.2f Hz".format(x.vGrid,x.fGrid))
-                    else->GlassCard(I_BAT,GREEN,"Battery","${x.soc}%","%.1f V | %.1f A".format(x.vBat,chgA),"$cap kWh \u00B7 runtime $rt")
+                    else->GlassCard(I_BAT,GREEN,"Battery","${x.soc}%","%.1f V | %.1f A".format(x.vBat,chgA),"$cap kWh · $rt")
                   }
                 }
               }
@@ -3037,7 +3001,7 @@ jobs:
             return (0 until 4).map{ fr->
               val bmp=Bitmap.createBitmap(w,h,Bitmap.Config.ARGB_8888); val cv=Canvas(bmp)
               val p=Paint(Paint.ANTI_ALIAS_FLAG)
-              val cx=w/2f; val cy=172f; val r=70f
+              val cx=w/2f; val cy=172f; val r=62f
               fun flow(x1:Float,y1:Float,x2:Float,y2:Float,on:Boolean,col:Int){
                 p.style=Paint.Style.STROKE; p.strokeWidth=6f; p.strokeCap=Paint.Cap.ROUND
                 p.color=if(on) col else th.line2.toArgb()
@@ -3052,8 +3016,6 @@ jobs:
               p.typeface=Typeface.DEFAULT_BOLD; p.color=th.text.toArgb(); p.textSize=42f; cv.drawText("$soc%",cx,cy+14f,p)
               p.typeface=Typeface.DEFAULT; p.color=th.dim.toArgb(); p.textSize=19f
               cv.drawText(if(chg>20) "charging" else if(dis>20) "discharging" else "idle",cx,cy+40f,p)
-              p.typeface=Typeface.DEFAULT_BOLD; p.color=th.battery.toArgb(); p.textSize=21f
-              cv.drawText(rt,cx,cy+68f,p)
               fun node(x:Float,y:Float,label:String,value:String,sub:String,col:Int){
                 p.typeface=Typeface.DEFAULT_BOLD; p.color=col; p.textSize=20f; cv.drawText(label,x,y,p)
                 p.typeface=Typeface.MONOSPACE; p.color=th.text.toArgb(); p.textSize=30f; cv.drawText(value,x,y+34f,p)
@@ -3061,6 +3023,7 @@ jobs:
               node(cx,32f,"SOLAR",kwS(pv),"",th.solar.toArgb())
               node(98f,cy-26f,if(gout>20||gin<=20) "EXPORT" else "IMPORT",kwS(if(gout>20||gin<=20) gout else gin),if(vg>0) "%.0f V".format(vg) else "",if(gout>20||gin<=20) th.grid.toArgb() else th.gridIn.toArgb())
               node(w-98f,cy-26f,"HOME",kwS(load),if(ve>0) "%.0f V".format(ve) else "",th.home.toArgb())
+              p.typeface=Typeface.DEFAULT; p.color=th.dim.toArgb(); p.textSize=22f; cv.drawText("Runtime  "+rt,cx,h-14f,p)
               bmp }
           }
 
@@ -3132,11 +3095,11 @@ jobs:
           rootProject.name="LuxMonitor"
           include(":app")
           EOF
-          # Binary assets live in the checked-out repo at app/ and are copied into the generated project
-          if [ ! -f "$GITHUB_WORKSPACE/app/fixed.keystore" ] || [ ! -f "$GITHUB_WORKSPACE/app/src/main/res/drawable/house_photo.webp" ]; then
-            echo "Missing app/fixed.keystore or app/src/main/res/drawable/house_photo.webp in the repo"; exit 1; fi
-          cp "$GITHUB_WORKSPACE/app/fixed.keystore" app/fixed.keystore
-          cp "$GITHUB_WORKSPACE/app/src/main/res/drawable/house_photo.webp" app/src/main/res/drawable/house_photo.webp
+          # Binary assets live in the repo under assets/ and are copied into the generated project
+          if [ ! -f "$GITHUB_WORKSPACE/assets/fixed.keystore" ] || [ ! -f "$GITHUB_WORKSPACE/assets/house_photo.webp" ]; then
+            echo "Missing assets/fixed.keystore or assets/house_photo.webp in the repo root"; exit 1; fi
+          cp "$GITHUB_WORKSPACE/assets/fixed.keystore" app/fixed.keystore
+          cp "$GITHUB_WORKSPACE/assets/house_photo.webp" app/src/main/res/drawable/house_photo.webp
       - name: Build debug APK
         working-directory: proj
         run: gradle assembleDebug --no-daemon
