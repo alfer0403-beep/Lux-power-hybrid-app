@@ -2047,7 +2047,7 @@ jobs:
            * can be upgraded without changing rendering.
            */
           
-          private fun androidx.compose.ui.input.pointer.PointerInputScope
+          private suspend fun androidx.compose.ui.input.pointer.PointerInputScope
               .detectTapGesturesCompat(
                   onTap: (Offset) -> Unit
               ) {
