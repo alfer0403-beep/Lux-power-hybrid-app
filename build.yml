@@ -654,6 +654,7 @@ jobs:
           import androidx.compose.ui.geometry.Offset
           import androidx.compose.ui.geometry.Size
           import androidx.compose.ui.graphics.Color
+          import androidx.compose.ui.graphics.Path // CHANGED: fixes Unresolved reference: Path/moveTo/lineTo/close in Forecast3D
           import androidx.compose.ui.graphics.Brush // CHANGED: needed for the 3D forecast bar gradients
           import androidx.compose.ui.platform.LocalContext
           import androidx.compose.ui.text.TextStyle
