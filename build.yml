@@ -665,6 +665,8 @@ jobs:
           import androidx.compose.ui.text.style.TextAlign
           import androidx.compose.ui.unit.dp
           import androidx.compose.ui.unit.sp
+          import androidx.compose.ui.window.Dialog // CHANGED: needed for the full-screen pop-out graph
+          import androidx.compose.ui.window.DialogProperties // CHANGED
           import kotlinx.coroutines.Dispatchers
           import kotlinx.coroutines.launch
           import java.time.Instant
@@ -1136,12 +1138,27 @@ jobs:
               } else Text("Enter a date as yyyy-mm-dd.",fontSize=11.sp,color=RED,modifier=Modifier.padding(top=8.dp))
             }
 
-            var graphStyle by remember{mutableStateOf(GraphStyle.LINE)} // CHANGED: user-selectable chart style for the Interactive Graph card
-            Section("INTERACTIVE GRAPH",I_HIS,CYAN,expanded=false){ // CHANGED: new card wrapping the supplied GraphEngine component over 7-day history
-              Row(Modifier.fillMaxWidth().padding(bottom=8.dp),Arrangement.spacedBy(6.dp)){ listOf("Line" to GraphStyle.LINE,"Area" to GraphStyle.AREA,"Step" to GraphStyle.STEP,"Scatter" to GraphStyle.SCATTER).forEach{ (t,s)-> // CHANGED: chart style picker
-                Button({graphStyle=s},Modifier.weight(1f),contentPadding=PaddingValues(2.dp),
-                  colors=ButtonDefaults.buttonColors(containerColor=if(s==graphStyle) CYAN else TILE,contentColor=if(s==graphStyle) Color.Black else WHITE)){Text(t,fontSize=12.sp)} } }
-              GraphEngine(series=historyGraphSeries(graphStyle),modifier=Modifier.fillMaxWidth().height(320.dp)) // CHANGED: pass the selected style
+            var graphStyle by remember{mutableStateOf(GraphStyle.LINE)} // user-selectable chart style for the Interactive Graph
+            var showGraph by remember{mutableStateOf(false)} // CHANGED: the graph now opens full-screen instead of living inline in a card
+            Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(CARD).clickable{showGraph=true}.padding(16.dp),Arrangement.SpaceBetween,Alignment.CenterVertically){ // CHANGED: slim pop-out trigger, not a Card with the graph inside it
+              Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)){ Ico(I_HIS,CYAN,18); Text("INTERACTIVE GRAPH",fontSize=12.sp,letterSpacing=1.5.sp,fontWeight=FontWeight.Bold,color=WHITE) }
+              Text("Open \u2922",fontSize=11.sp,color=CYAN) }
+
+            if(showGraph){ // CHANGED: full-screen pop-out so the graph and its new axis/time/variable controls have real space
+              Dialog(onDismissRequest={showGraph=false},properties=DialogProperties(usePlatformDefaultWidth=false)){
+                Surface(Modifier.fillMaxSize(),color=BG){
+                  Column(Modifier.fillMaxSize().padding(12.dp)){
+                    Row(Modifier.fillMaxWidth(),Arrangement.SpaceBetween,Alignment.CenterVertically){
+                      Text("INTERACTIVE GRAPH",fontSize=14.sp,letterSpacing=1.5.sp,fontWeight=FontWeight.Bold,color=WHITE)
+                      Box(Modifier.clip(RoundedCornerShape(8.dp)).clickable{showGraph=false}.padding(8.dp)){ Text("\u2715",fontSize=16.sp,color=WHITE) } }
+                    Spacer(Modifier.height(8.dp))
+                    Row(Modifier.fillMaxWidth().padding(bottom=8.dp),Arrangement.spacedBy(6.dp)){ listOf("Line" to GraphStyle.LINE,"Area" to GraphStyle.AREA,"Step" to GraphStyle.STEP,"Scatter" to GraphStyle.SCATTER).forEach{ (t,s)-> // chart style picker
+                      Button({graphStyle=s},Modifier.weight(1f),contentPadding=PaddingValues(2.dp),
+                        colors=ButtonDefaults.buttonColors(containerColor=if(s==graphStyle) CYAN else TILE,contentColor=if(s==graphStyle) Color.Black else WHITE)){Text(t,fontSize=12.sp)} } }
+                    GraphEngine(series=historyGraphSeries(graphStyle),modifier=Modifier.fillMaxWidth().weight(1f)) // CHANGED: fills the whole dialog instead of a fixed 320dp card height
+                  }
+                }
+              }
             }
 
             val restore=rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()){ uri-> if(uri!=null) toast(ctx,Backup.restore(ctx,uri)) }
@@ -1261,16 +1278,18 @@ jobs:
           EOF
           cat > app/src/main/java/com/lux/monitor/GraphEngine.kt <<'EOF'
           package com.lux.monitor
-          
+
           import androidx.compose.foundation.Canvas
           import androidx.compose.foundation.background
-          import androidx.compose.foundation.gestures.detectDragGestures
+          import androidx.compose.foundation.clickable
           import androidx.compose.foundation.gestures.detectTapGestures
           import androidx.compose.foundation.gestures.detectTransformGestures
           import androidx.compose.foundation.layout.*
           import androidx.compose.foundation.shape.RoundedCornerShape
           import androidx.compose.material3.*
           import androidx.compose.runtime.*
+          import androidx.compose.runtime.snapshots.SnapshotStateMap
+          import androidx.compose.ui.Alignment
           import androidx.compose.ui.Modifier
           import androidx.compose.ui.geometry.Offset
           import androidx.compose.ui.graphics.Color
@@ -1278,9 +1297,13 @@ jobs:
           import androidx.compose.ui.graphics.StrokeCap
           import androidx.compose.ui.graphics.drawscope.Stroke
           import androidx.compose.ui.input.pointer.pointerInput
+          import androidx.compose.ui.text.font.FontWeight
           import androidx.compose.ui.unit.dp
+          import java.text.SimpleDateFormat
+          import java.util.Date
+          import java.util.Locale
           import kotlin.math.*
-          
+
           /*
            * GRAPH ENGINE
            *
@@ -1291,25 +1314,25 @@ jobs:
            *
            * Generic time-series visualization.
            */
-          
+
           enum class GraphMode {
               BEAUTIFUL,
               TECHNICAL,
               EXPLORATORY
           }
-          
+
           enum class GraphStyle {
               LINE,
               AREA,
               STEP,
               SCATTER
           }
-          
+
           data class GraphSample(
               val timestamp: Long,
               val value: Double
           )
-          
+
           data class GraphSeries(
               val id: String,
               val name: String,
@@ -1321,7 +1344,7 @@ jobs:
               val style: GraphStyle = GraphStyle.LINE,
               val lineWidth: Float = 2.5f
           )
-          
+
           data class GraphTheme(
               val background: Color,
               val grid: Color,
@@ -1337,7 +1360,7 @@ jobs:
                       crosshair = Color(0xFFFFB74D),
                       panel = Color(0xFF1A2230)
                   )
-          
+
                   val Light = GraphTheme(
                       background = Color(0xFFF6F8FC),
                       grid = Color(0xFFD9DEE8),
@@ -1347,39 +1370,39 @@ jobs:
                   )
               }
           }
-          
+
           data class GraphViewport(
               val startTime: Long,
               val endTime: Long,
               val minimumValue: Double,
               val maximumValue: Double
           )
-          
+
           data class GraphSelection(
               val timestamp: Long,
               val seriesValues: Map<String, GraphSample?>
           )
-          
+
           /*
            * Generic data source interface.
            */
-          
+
           interface GraphDataSource {
               fun seriesIds(): List<String>
-          
+
               fun query(
                   seriesId: String,
                   startTime: Long,
                   endTime: Long,
                   limit: Int
               ): List<GraphSample>
-          
+
               fun nearest(
                   seriesId: String,
                   timestamp: Long
               ): GraphSample?
           }
-          
+
           /*
            * In-memory implementation.
            *
@@ -1387,32 +1410,32 @@ jobs:
            * chunked persistent storage or a database-backed
            * implementation of GraphDataSource.
            */
-          
+
           class InMemoryGraphDataSource : GraphDataSource {
-          
+
               private val data =
                   mutableMapOf<String, MutableList<GraphSample>>()
-          
+
               @Synchronized
               fun append(seriesId: String, sample: GraphSample) {
                   val list = data.getOrPut(seriesId) {
                       mutableListOf()
                   }
-          
+
                   if (list.isNotEmpty() &&
                       sample.timestamp < list.last().timestamp
                   ) {
                       val index = list.binarySearch {
                           it.timestamp.compareTo(sample.timestamp)
                       }
-          
+
                       val insertAt = if (index >= 0) index else -index - 1
                       list.add(insertAt, sample)
                   } else {
                       list.add(sample)
                   }
               }
-          
+
               @Synchronized
               fun replace(
                   seriesId: String,
@@ -1423,15 +1446,15 @@ jobs:
                   }) {
                       "Samples must be sorted by timestamp"
                   }
-          
+
                   data[seriesId] = samples.toMutableList()
               }
-          
+
               override fun seriesIds(): List<String> =
                   synchronized(this) {
                       data.keys.toList()
                   }
-          
+
               @Synchronized
               override fun query(
                   seriesId: String,
@@ -1439,59 +1462,59 @@ jobs:
                   endTime: Long,
                   limit: Int
               ): List<GraphSample> {
-          
+
                   val list = data[seriesId] ?: return emptyList()
-          
+
                   if (list.isEmpty() || limit <= 0) {
                       return emptyList()
                   }
-          
+
                   val start = lowerBound(list, startTime)
                   val end = upperBound(list, endTime)
-          
+
                   if (end <= start) return emptyList()
-          
+
                   val count = end - start
-          
+
                   if (count <= limit) {
                       return list.subList(start, end).toList()
                   }
-          
+
                   /*
                    * Display-only min/max decimation.
                    * Raw data remains untouched.
                    */
-          
+
                   val result = ArrayList<GraphSample>(limit * 2)
-          
+
                   val bucketSize = count.toDouble() / limit
-          
+
                   for (bucket in 0 until limit) {
                       val from = start +
                           floor(bucket * bucketSize).toInt()
-          
+
                       val to = min(
                           end,
                           start + floor((bucket + 1) * bucketSize).toInt()
                       )
-          
+
                       if (from >= to) continue
-          
+
                       var minimum = list[from]
                       var maximum = list[from]
-          
+
                       for (i in from + 1 until to) {
                           val sample = list[i]
-          
+
                           if (sample.value < minimum.value) {
                               minimum = sample
                           }
-          
+
                           if (sample.value > maximum.value) {
                               maximum = sample
                           }
                       }
-          
+
                       if (minimum.timestamp <= maximum.timestamp) {
                           result.add(minimum)
                           if (minimum.timestamp != maximum.timestamp) {
@@ -1502,81 +1525,81 @@ jobs:
                           result.add(minimum)
                       }
                   }
-          
+
                   return result
               }
-          
+
               @Synchronized
               override fun nearest(
                   seriesId: String,
                   timestamp: Long
               ): GraphSample? {
-          
+
                   val list = data[seriesId] ?: return null
-          
+
                   if (list.isEmpty()) return null
-          
+
                   val index = lowerBound(list, timestamp)
-          
+
                   if (index == 0) return list.first()
                   if (index >= list.size) return list.last()
-          
+
                   val before = list[index - 1]
                   val after = list[index]
-          
+
                   return if (
                       abs(before.timestamp - timestamp) <=
                       abs(after.timestamp - timestamp)
                   ) before else after
               }
-          
+
               private fun lowerBound(
                   list: List<GraphSample>,
                   timestamp: Long
               ): Int {
-          
+
                   var low = 0
                   var high = list.size
-          
+
                   while (low < high) {
                       val middle = (low + high) ushr 1
-          
+
                       if (list[middle].timestamp < timestamp) {
                           low = middle + 1
                       } else {
                           high = middle
                       }
                   }
-          
+
                   return low
               }
-          
+
               private fun upperBound(
                   list: List<GraphSample>,
                   timestamp: Long
               ): Int {
-          
+
                   var low = 0
                   var high = list.size
-          
+
                   while (low < high) {
                       val middle = (low + high) ushr 1
-          
+
                       if (list[middle].timestamp <= timestamp) {
                           low = middle + 1
                       } else {
                           high = middle
                       }
                   }
-          
+
                   return low
               }
           }
-          
+
           /*
            * Main graph component.
            */
-          
+
           @Composable
           fun GraphEngine(
               series: List<GraphSeries>,
@@ -1585,91 +1608,116 @@ jobs:
               theme: GraphTheme = GraphTheme.Dark,
               onSelection: (GraphSelection?) -> Unit = {}
           ) {
-          
+
               var selectedTime by remember {
                   mutableStateOf<Long?>(null)
               }
-          
+
+              var selection by remember { // CHANGED: keep the full per-series readout for the selected point, not just its timestamp
+                  mutableStateOf<GraphSelection?>(null)
+              }
+
               var zoom by remember {
                   mutableFloatStateOf(1f)
               }
-          
+
               var pan by remember {
                   mutableFloatStateOf(0f)
               }
-          
-              val visibleSeries = remember(series) {
-                  series.filter { it.visible }
+
+              val seriesVisibility = remember { // CHANGED: y-axis variable selection state, independent of the caller's `visible` flag so it survives new data arriving
+                  mutableStateMapOf<String, Boolean>()
               }
-          
+
+              val visibleSeries = series.filter { // CHANGED: respects the in-graph variable picker
+                  seriesVisibility.getOrPut(it.id) { it.visible }
+              }
+
               val allSamples = remember(visibleSeries) {
                   visibleSeries.flatMap { it.samples }
               }
-          
+
               if (visibleSeries.isEmpty() || allSamples.isEmpty()) {
-                  Box(
+                  Column( // CHANGED: was a Box with a single message; now also offers the toggles back when the user hid every series
                       modifier = modifier
                           .background(theme.background)
                           .padding(24.dp)
                   ) {
                       Text(
-                          "No graph data available",
+                          if (series.isEmpty()) "No graph data available"
+                          else "All variables are hidden \u2014 tap one below to show it", // CHANGED
                           color = theme.text
                       )
+                      if (series.isNotEmpty()) {
+                          Spacer(Modifier.height(12.dp))
+                          SeriesLegend(series, seriesVisibility, theme) // CHANGED
+                      }
                   }
                   return
               }
-          
+
               val minimumTime = allSamples.minOf {
                   it.timestamp
               }
-          
+
               val maximumTime = allSamples.maxOf {
                   it.timestamp
               }
-          
+
               val totalDuration = max(
                   1L,
                   maximumTime - minimumTime
               )
-          
+
               val minimumValue = visibleSeries.minOf {
                   it.samples.minOfOrNull { sample -> sample.value } ?: 0.0
               }
-          
+
               val maximumValue = visibleSeries.maxOf {
                   it.samples.maxOfOrNull { sample -> sample.value } ?: 1.0
               }
-          
+
               val valueRange = max(
                   0.000001,
                   maximumValue - minimumValue
               )
-          
+
               val visibleDuration = max(
                   1L,
                   (totalDuration / zoom).toLong()
               )
-          
+
               val maximumPan =
                   (totalDuration - visibleDuration).coerceAtLeast(0L)
-          
+
               val normalizedPan = pan.coerceIn(
                   0f,
                   1f
               )
-          
+
               val startTime = minimumTime +
                   (maximumPan * normalizedPan).toLong()
-          
+
               val endTime = startTime + visibleDuration
-          
+
+              fun setWindow(durationMs: Long) { // CHANGED: x-axis date control (quick range buttons), ends at the latest sample
+                  val clampedDuration = durationMs.coerceIn(1L, totalDuration)
+                  zoom = (totalDuration.toFloat() / clampedDuration.toFloat()).coerceIn(1f, 100f)
+                  pan = 1f
+              }
+
+              fun shiftWindow(forward: Boolean) { // CHANGED: time control - step the currently visible window backward/forward
+                  if (maximumPan <= 0L) return
+                  val step = visibleDuration.toFloat() / maximumPan.toFloat()
+                  pan = (pan + (if (forward) step else -step)).coerceIn(0f, 1f)
+              }
+
               Column(
                   modifier = modifier
                       .background(theme.background)
                       .padding(12.dp)
               ) {
-          
+
                   Row(
                       modifier = Modifier.fillMaxWidth(),
                       horizontalArrangement =
@@ -1679,25 +1727,25 @@ jobs:
                           when (mode) {
                               GraphMode.BEAUTIFUL ->
                                   "Performance"
-          
+
                               GraphMode.TECHNICAL ->
                                   "Technical Analysis"
-          
+
                               GraphMode.EXPLORATORY ->
                                   "Data Explorer"
                           },
                           color = theme.text,
                           style = MaterialTheme.typography.titleMedium
                       )
-          
+
                       Text(
                           "${visibleSeries.size} variables",
                           color = theme.text
                       )
                   }
-          
+
                   Spacer(Modifier.height(12.dp))
-          
+
                   Canvas(
                       modifier = Modifier
                           .fillMaxWidth()
@@ -1712,21 +1760,21 @@ jobs:
                               selectedTime
                           ) {
                               detectTapGesturesCompat { position ->
-          
+
                                   val graphWidth =
                                       size.width.toFloat().coerceAtLeast(1f)
-          
+
                                   val normalized =
                                       (position.x / graphWidth)
                                           .coerceIn(0f, 1f)
-          
+
                                   val timestamp =
                                       startTime +
                                       (normalized * visibleDuration)
                                           .toLong()
-          
+
                                   selectedTime = timestamp
-          
+
                                   val values =
                                       visibleSeries.associate {
                                           it.id to it.samples.minByOrNull {
@@ -1736,66 +1784,60 @@ jobs:
                                               )
                                           }
                                       }
-          
-                                  onSelection(
-                                      GraphSelection(
-                                          timestamp,
-                                          values
-                                      )
+
+                                  val madeSelection = GraphSelection( // CHANGED
+                                      timestamp,
+                                      values
                                   )
+
+                                  selection = madeSelection // CHANGED: fix - this was never stored, so no values ever rendered on marking a point
+                                  onSelection(madeSelection) // CHANGED
                               }
                           }
-                          .pointerInput(Unit) {
+                          .pointerInput(Unit) { // CHANGED: pinch-to-zoom and single-finger pan merged into one detector (the old separate drag detector was competing with this one for the same pointer events)
                               detectTransformGestures {
-                                  _, _, zoomChange, _ ->
-          
+                                  _, panChange, zoomChange, _ ->
+
                                   zoom = (
                                       zoom * zoomChange
                                   ).coerceIn(1f, 100f)
-                              }
-                          }
-                          .pointerInput(Unit) {
-                              detectDragGestures {
-                                  change, dragAmount ->
-          
-                                  change.consume()
-          
+
                                   pan = (
-                                      pan - dragAmount.x / size.width
+                                      pan - panChange.x / size.width.toFloat().coerceAtLeast(1f)
                                   ).coerceIn(0f, 1f)
                               }
                           }
                   ) {
-          
+
                       val leftPadding = 54f
                       val rightPadding = 16f
                       val topPadding = 24f
                       val bottomPadding = 38f
-          
+
                       val graphWidth = (
                           size.width -
                           leftPadding -
                           rightPadding
                       ).coerceAtLeast(1f)
-          
+
                       val graphHeight = (
                           size.height -
                           topPadding -
                           bottomPadding
                       ).coerceAtLeast(1f)
-          
+
                       /*
                        * Grid.
                        */
-          
+
                       val gridCount = 5
-          
+
                       for (i in 0..gridCount) {
-          
+
                           val y =
                               topPadding +
                               graphHeight * i / gridCount
-          
+
                           drawLine(
                               color = theme.grid,
                               start = Offset(leftPadding, y),
@@ -1806,13 +1848,13 @@ jobs:
                               strokeWidth = 1f
                           )
                       }
-          
+
                       for (i in 0..gridCount) {
-          
+
                           val x =
                               leftPadding +
                               graphWidth * i / gridCount
-          
+
                           drawLine(
                               color = theme.grid.copy(alpha = 0.5f),
                               start = Offset(x, topPadding),
@@ -1823,7 +1865,7 @@ jobs:
                               strokeWidth = 1f
                           )
                       }
-          
+
                       /*
                        * Series rendering.
                        *
@@ -1832,22 +1874,22 @@ jobs:
                        * this input with viewport-query results
                        * from a GraphDataSource.
                        */
-          
+
                       visibleSeries.forEach { graphSeries ->
-          
+
                           val visibleSamples =
                               graphSeries.samples.filter {
                                   it.timestamp in startTime..endTime
                               }
-          
+
                           if (visibleSamples.size < 1) return@forEach
-          
+
                           val path = Path()
                           var lastY = 0f // CHANGED
-          
+
                           visibleSamples.forEachIndexed {
                               index, sample ->
-          
+
                               val x =
                                   leftPadding +
                                   (
@@ -1855,7 +1897,7 @@ jobs:
                                           .toDouble() /
                                       visibleDuration
                                   ).toFloat() * graphWidth
-          
+
                               val y =
                                   topPadding +
                                   graphHeight -
@@ -1863,21 +1905,21 @@ jobs:
                                       (sample.value - minimumValue) /
                                       valueRange
                                   ).toFloat() * graphHeight
-          
+
                               when (graphSeries.style) {
-          
+
                                   GraphStyle.LINE,
                                   GraphStyle.AREA -> {
-          
+
                                       if (index == 0) {
                                           path.moveTo(x, y)
                                       } else {
                                           path.lineTo(x, y)
                                       }
                                   }
-          
+
                                   GraphStyle.STEP -> {
-          
+
                                       if (index == 0) {
                                           path.moveTo(x, y)
                                       } else {
@@ -1888,7 +1930,7 @@ jobs:
                                           path.lineTo(x, y)
                                       }
                                   }
-          
+
                                   GraphStyle.SCATTER -> {
                                       drawCircle(
                                           color = graphSeries.color,
@@ -1897,31 +1939,31 @@ jobs:
                                       )
                                   }
                               }
-          
+
                               lastY = y // CHANGED
                           }
-          
+
                           if (
                               graphSeries.style != GraphStyle.SCATTER
                           ) {
-          
+
                               if (
                                   graphSeries.style == GraphStyle.AREA &&
                                   visibleSamples.isNotEmpty()
                               ) {
                                   val firstX = leftPadding
-          
+
                                   val lastX =
                                       leftPadding +
                                       graphWidth
-          
+
                                   val baseline =
                                       topPadding + graphHeight
-          
+
                                   path.lineTo(lastX, baseline)
                                   path.lineTo(firstX, baseline)
                                   path.close()
-          
+
                                   drawPath(
                                       path = path,
                                       color = graphSeries.color.copy(
@@ -1940,15 +1982,15 @@ jobs:
                               }
                           }
                       }
-          
+
                       /*
                        * Crosshair.
                        */
-          
+
                       selectedTime?.let { timestamp ->
-          
+
                           if (timestamp in startTime..endTime) {
-          
+
                               val x =
                                   leftPadding +
                                   (
@@ -1956,7 +1998,7 @@ jobs:
                                           .toDouble() /
                                       visibleDuration
                                   ).toFloat() * graphWidth
-          
+
                               drawLine(
                                   color = theme.crosshair,
                                   start = Offset(x, topPadding),
@@ -1966,7 +2008,7 @@ jobs:
                                   ),
                                   strokeWidth = 2f
                               )
-          
+
                               drawCircle(
                                   color = theme.crosshair,
                                   radius = 5f,
@@ -1975,171 +2017,283 @@ jobs:
                                       topPadding
                                   )
                               )
-                          }
-                      }
-                  }
-          
-                  Spacer(Modifier.height(12.dp))
-          
-                  /*
-                   * Legend.
-                   */
-          
-                  Column {
-          
-                      visibleSeries.forEach { graphSeries ->
-          
-                          Row(
-                              modifier = Modifier
-                                  .fillMaxWidth()
-                                  .padding(vertical = 3.dp),
-                              horizontalArrangement =
-                                  Arrangement.SpaceBetween
-                          ) {
-          
-                              Row {
-                                  Box(
-                                      modifier = Modifier
-                                          .size(10.dp)
-                                          .background(
-                                              graphSeries.color,
-                                              RoundedCornerShape(5.dp)
-                                          )
-                                  )
-          
-                                  Spacer(Modifier.width(8.dp))
-          
-                                  Text(
-                                      graphSeries.name,
-                                      color = theme.text
-                                  )
+
+                              visibleSeries.forEach { graphSeries -> // CHANGED: fix - mark each series' value at the selected time on the line itself
+                                  val nearest = graphSeries.samples.minByOrNull {
+                                      abs(it.timestamp - timestamp)
+                                  }
+
+                                  if (nearest != null) {
+                                      val y =
+                                          topPadding +
+                                          graphHeight -
+                                          (
+                                              (nearest.value - minimumValue) /
+                                              valueRange
+                                          ).toFloat() * graphHeight
+
+                                      drawCircle(
+                                          color = graphSeries.color,
+                                          radius = 6f,
+                                          center = Offset(x, y)
+                                      )
+
+                                      drawCircle(
+                                          color = theme.panel,
+                                          radius = 3f,
+                                          center = Offset(x, y)
+                                      )
+                                  }
                               }
-          
-                              Text(
-                                  graphSeries.unit,
-                                  color = theme.text.copy(alpha = 0.65f)
-                              )
                           }
                       }
                   }
-          
+
+                  Spacer(Modifier.height(12.dp))
+
+                  /*
+                   * Y-axis variable selection.
+                   */
+
+                  SeriesLegend(series, seriesVisibility, theme) // CHANGED: legend is now the y-axis variable picker (tap a row to show/hide it)
+
                   Spacer(Modifier.height(8.dp))
-          
-                  Row(
-                      horizontalArrangement =
-                          Arrangement.spacedBy(8.dp)
+
+                  /*
+                   * X-axis date range control.
+                   */
+
+                  Row( // CHANGED: quick date-range buttons replace the old +/- zoom buttons; zoom is pinch-to-zoom only now
+                      horizontalArrangement = Arrangement.spacedBy(6.dp)
                   ) {
-          
-                      Button(
-                          onClick = {
-                              zoom = (zoom * 1.5f).coerceAtMost(100f)
+
+                      listOf(
+                          "6H" to 6 * 60 * 60_000L,
+                          "24H" to 24 * 60 * 60_000L,
+                          "3D" to 3 * 24 * 60 * 60_000L,
+                          "7D" to 7 * 24 * 60 * 60_000L,
+                          "ALL" to totalDuration
+                      ).forEach { (label, duration) ->
+
+                          OutlinedButton(
+                              modifier = Modifier.weight(1f),
+                              contentPadding = PaddingValues(2.dp),
+                              onClick = { setWindow(duration) }
+                          ) {
+                              Text(label, style = MaterialTheme.typography.bodySmall)
                           }
-                      ) {
-                          Text("+")
                       }
-          
-                      Button(
-                          onClick = {
-                              zoom = (zoom / 1.5f).coerceAtLeast(1f)
-                          }
-                      ) {
-                          Text("-")
-                      }
-          
+                  }
+
+                  Spacer(Modifier.height(8.dp))
+
+                  /*
+                   * Time navigation control.
+                   */
+
+                  Row( // CHANGED: step the visible window backward/forward, and clear the marked point
+                      horizontalArrangement = Arrangement.spacedBy(6.dp)
+                  ) {
+
                       OutlinedButton(
+                          modifier = Modifier.weight(1f),
+                          onClick = { shiftWindow(forward = false) }
+                      ) {
+                          Text("\u25C0 Earlier")
+                      }
+
+                      OutlinedButton(
+                          modifier = Modifier.weight(1f),
                           onClick = {
-                              zoom = 1f
-                              pan = 0f
                               selectedTime = null
+                              selection = null
                               onSelection(null)
                           }
                       ) {
-                          Text("Reset")
+                          Text("Clear marker")
+                      }
+
+                      OutlinedButton(
+                          modifier = Modifier.weight(1f),
+                          onClick = { shiftWindow(forward = true) }
+                      ) {
+                          Text("Later \u25B6")
                       }
                   }
-          
-                  selectedTime?.let { timestamp ->
-          
-                      Text(
-                          "Selected timestamp: $timestamp",
-                          color = theme.crosshair,
-                          style = MaterialTheme.typography.bodySmall
-                      )
+
+                  selection?.let { sel -> // CHANGED: fix - the readout now actually lists each series' value at the marked point, instead of only the raw timestamp
+                      Spacer(Modifier.height(8.dp))
+
+                      Column(
+                          modifier = Modifier
+                              .fillMaxWidth()
+                              .background(theme.panel, RoundedCornerShape(10.dp))
+                              .padding(10.dp)
+                      ) {
+
+                          Text(
+                              formatGraphTimestamp(sel.timestamp),
+                              color = theme.crosshair,
+                              style = MaterialTheme.typography.bodySmall,
+                              fontWeight = FontWeight.Bold
+                          )
+
+                          Spacer(Modifier.height(4.dp))
+
+                          sel.seriesValues.forEach { (seriesId, sample) ->
+
+                              val matched = series.firstOrNull { it.id == seriesId }
+
+                              Row(
+                                  modifier = Modifier.fillMaxWidth(),
+                                  horizontalArrangement = Arrangement.SpaceBetween
+                              ) {
+                                  Text(
+                                      matched?.name ?: seriesId,
+                                      color = theme.text
+                                  )
+
+                                  Text(
+                                      if (sample != null)
+                                          "%.2f %s".format(sample.value, matched?.unit ?: "")
+                                      else "N/A",
+                                      color = matched?.color ?: theme.text,
+                                      fontWeight = FontWeight.Bold
+                                  )
+                              }
+                          }
+                      }
                   }
               }
           }
-          
+
+          /*
+           * Shared legend / y-axis variable toggle row.
+           */
+
+          @Composable
+          private fun SeriesLegend( // CHANGED: new - shared between the normal view and the "everything hidden" view
+              series: List<GraphSeries>,
+              visibility: SnapshotStateMap<String, Boolean>,
+              theme: GraphTheme
+          ) {
+
+              Column {
+
+                  series.forEach { graphSeries ->
+
+                      val isOn = visibility.getOrPut(graphSeries.id) { graphSeries.visible }
+
+                      Row(
+                          modifier = Modifier
+                              .fillMaxWidth()
+                              .clickable { visibility[graphSeries.id] = !isOn }
+                              .padding(vertical = 3.dp),
+                          horizontalArrangement = Arrangement.SpaceBetween,
+                          verticalAlignment = Alignment.CenterVertically
+                      ) {
+
+                          Row(verticalAlignment = Alignment.CenterVertically) {
+                              Box(
+                                  modifier = Modifier
+                                      .size(10.dp)
+                                      .background(
+                                          if (isOn) graphSeries.color else graphSeries.color.copy(alpha = 0.25f),
+                                          RoundedCornerShape(5.dp)
+                                      )
+                              )
+
+                              Spacer(Modifier.width(8.dp))
+
+                              Text(
+                                  graphSeries.name,
+                                  color = if (isOn) theme.text else theme.text.copy(alpha = 0.4f)
+                              )
+                          }
+
+                          Text(
+                              graphSeries.unit,
+                              color = theme.text.copy(alpha = if (isOn) 0.65f else 0.3f)
+                          )
+                      }
+                  }
+              }
+          }
+
+          private fun formatGraphTimestamp(timestamp: Long): String = // CHANGED: new - consistent date/time formatting for the selection readout
+              SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.getDefault()).format(Date(timestamp))
+
           /*
            * Simple pointer helper.
            *
            * This is isolated so the graph interaction
            * can be upgraded without changing rendering.
            */
-          
+
           private suspend fun androidx.compose.ui.input.pointer.PointerInputScope
               .detectTapGesturesCompat(
                   onTap: (Offset) -> Unit
               ) {
-          
+
               detectTapGestures(
                   onTap = onTap
               )
           }
-          
+
           /*
            * Demo data generator.
            */
-          
+
           fun createDemoSeries(): List<GraphSeries> {
-          
+
               val now = System.currentTimeMillis()
-          
+
               val voltage = (0..500).map { index ->
-          
+
                   val timestamp = now - (500 - index) * 60_000L
-          
+
                   val value =
                       52.0 +
                       sin(index / 25.0) * 1.5 +
                       cos(index / 7.0) * 0.15
-          
+
                   GraphSample(
                       timestamp,
                       value
                   )
               }
-          
+
               val current = (0..500).map { index ->
-          
+
                   val timestamp = now - (500 - index) * 60_000L
-          
+
                   val value =
                       15.0 +
                       sin(index / 18.0) * 8.0
-          
+
                   GraphSample(
                       timestamp,
                       value
                   )
               }
-          
+
               val soc = (0..500).map { index ->
-          
+
                   val timestamp = now - (500 - index) * 60_000L
-          
+
                   val value =
                       85.0 -
                       index * 0.04 +
                       sin(index / 35.0) * 2.0
-          
+
                   GraphSample(
                       timestamp,
                       value
                   )
               }
-          
+
               return listOf(
-          
+
                   GraphSeries(
                       id = "voltage",
                       name = "Battery Voltage",
@@ -2147,7 +2301,7 @@ jobs:
                       color = Color(0xFF42A5F5),
                       samples = voltage
                   ),
-          
+
                   GraphSeries(
                       id = "current",
                       name = "Battery Current",
@@ -2155,7 +2309,7 @@ jobs:
                       color = Color(0xFFFFB74D),
                       samples = current
                   ),
-          
+
                   GraphSeries(
                       id = "soc",
                       name = "State of Charge",
@@ -2165,48 +2319,48 @@ jobs:
                   )
               )
           }
-          
+
           /*
            * Demo screen.
            */
-          
+
           @Composable
           fun GraphEngineDemo() {
-          
+
               var mode by remember {
                   mutableStateOf(GraphMode.BEAUTIFUL)
               }
-          
+
               val demoSeries = remember {
                   createDemoSeries()
               }
-          
+
               var selection by remember {
                   mutableStateOf<GraphSelection?>(null)
               }
-          
+
               Column(
                   modifier = Modifier
                       .fillMaxSize()
                       .background(GraphTheme.Dark.background)
                       .padding(12.dp)
               ) {
-          
+
                   Text(
                       "Graph Engine Demo",
                       color = Color.White,
                       style = MaterialTheme.typography.headlineSmall
                   )
-          
+
                   Spacer(Modifier.height(12.dp))
-          
+
                   Row(
                       horizontalArrangement =
                           Arrangement.spacedBy(6.dp)
                   ) {
-          
+
                       GraphMode.values().forEach { graphMode ->
-          
+
                           FilterChip(
                               selected = mode == graphMode,
                               onClick = {
@@ -2218,9 +2372,9 @@ jobs:
                           )
                       }
                   }
-          
+
                   Spacer(Modifier.height(12.dp))
-          
+
                   GraphEngine(
                       series = demoSeries,
                       mode = mode,
@@ -2231,18 +2385,18 @@ jobs:
                           selection = it
                       }
                   )
-          
+
                   selection?.let {
-          
+
                       Spacer(Modifier.height(8.dp))
-          
+
                       Text(
                           "Selected time: ${it.timestamp}",
                           color = Color.White
                       )
-          
+
                       it.seriesValues.forEach { entry ->
-          
+
                           Text(
                               "${entry.key}: ${entry.value?.value ?: "N/A"}",
                               color = Color.White
