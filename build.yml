@@ -654,6 +654,7 @@ jobs:
           import androidx.compose.ui.geometry.Offset
           import androidx.compose.ui.geometry.Size
           import androidx.compose.ui.graphics.Color
+          import androidx.compose.ui.graphics.Brush // CHANGED: needed for the 3D forecast bar gradients
           import androidx.compose.ui.platform.LocalContext
           import androidx.compose.ui.text.TextStyle
           import androidx.compose.ui.text.drawText
@@ -672,10 +673,10 @@ jobs:
           import java.time.ZoneId
           import java.time.format.DateTimeFormatter
           import java.time.temporal.ChronoUnit
-          
+
           fun fmtT(t:LocalDateTime):String=t.format(DateTimeFormatter.ofPattern("EEE HH:mm"))
           fun toast(ctx:Context,s:String)=android.widget.Toast.makeText(ctx,s,android.widget.Toast.LENGTH_LONG).show()
-          
+
           @Composable fun PrefField(sp:SharedPreferences,key:String,label:String,def:String,mod:Modifier=Modifier.fillMaxWidth()){
             var v by remember{mutableStateOf(sp.getString(key,def)!!)}
             OutlinedTextField(v,{v=it;sp.edit().putString(key,it).apply()},label={Text(label)},singleLine=true,modifier=mod)
@@ -686,7 +687,7 @@ jobs:
               Text(label,color=WHITE,fontSize=13.sp,modifier=Modifier.weight(1f).padding(end=8.dp))
               Switch(v,{v=it;sp.edit().putString(key,if(it) "1" else "0").apply()}) }
           }
-          
+
           /** Average household load for each hour of the day, learned from the saved 7-day history. */
           fun loadProfile(fallback:Double):DoubleArray{
             val sum=DoubleArray(24); val n=IntArray(24); val z=ZoneId.systemDefault()
@@ -694,7 +695,7 @@ jobs:
             val tot=if(n.sum()>0) sum.sum()/n.sum() else fallback
             return DoubleArray(24){ if(n[it]>=5) sum[it]/n[it] else tot }
           }
-          
+
           class Outlook(val emptyAt:LocalDateTime?,val minSoc:Int,val socAt:Int?)
           fun sunriseOf(f:Fc):LocalDateTime?{
             val r=f.hrs.associate{it.first to it.second}
@@ -749,11 +750,11 @@ jobs:
             val recent=v.takeLast(7).average(); val before=v.dropLast(7).takeLast(14).average()
             return Pair(recent,if(before.isNaN()) recent else before)
           }
-          
+
           class NW(val startMin:Int,val endMin:Int,val impKwh:Double,val loadKwh:Double)
           class NightStat(val n:Int,val startMin:Int,val endMin:Int,val impAvg:Double,val impMin:Double,val impMax:Double,val loadAvg:Double,val loadMax:Double,val hours:Double)
           fun fmtMin(m:Int):String="%02d:%02d".format(m/60,m%60)
-          
+
           /** For each recent evening: from when the grid started supplying (import above 150 W for 10 minutes after noon)
            *  until the sun fully took over next morning (solar covering the load for 10 minutes after 04:00). */
           fun nightWindows():List<NW>{
@@ -790,7 +791,7 @@ jobs:
             val s=w.map{it.startMin}.average().toInt(); val e=w.map{it.endMin}.average().toInt()
             return NightStat(w.size,s,e,w.map{it.impKwh}.average(),w.minOf{it.impKwh},w.maxOf{it.impKwh},w.map{it.loadKwh}.average(),w.maxOf{it.loadKwh},(e+1440-s)/60.0)
           }
-          
+
           @Composable fun OutlookLine(title:String,o:Outlook?,sr:LocalDateTime?){
             if(o==null) return
             val e=o.emptyAt
@@ -801,7 +802,7 @@ jobs:
               Text(title,fontSize=11.sp,color=DIM)
               Text(txt+(o.socAt?.let{" - about $it% at sunrise"}?:""),fontSize=13.sp,color=if(bad) RED else GREEN) }
           }
-          
+
           /** Simple monthly bars: generation (amber) vs consumption (violet), oldest to newest. */
           @Composable fun MonthBars(rows:List<Pair<String,List<Double>>>){
             if(rows.isEmpty()){ Text("Needs at least one recorded or imported month.",fontSize=12.sp,color=DIM); return }
@@ -823,7 +824,32 @@ jobs:
               Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(4.dp)){ Box(Modifier.size(8.dp).clip(RoundedCornerShape(2.dp)).background(VIOLET)); Text("Consumption",fontSize=10.sp,color=DIM) }
             }
           }
-          
+
+          /** Isometric pseudo-3D bar chart for the 7-day solar forecast, replacing the flat progress-bar list. */
+          @Composable fun Forecast3D(rows:List<FDay>){ // CHANGED: new composable
+            val tm=rememberTextMeasurer()
+            val mp=maxOf(1.0,rows.maxOf{it.prod})
+            Canvas(Modifier.fillMaxWidth().height(170.dp)){
+              val w=size.width; val h=size.height; val n=rows.size
+              val pad=16.dp.toPx(); val baseY=h-28.dp.toPx(); val topY=14.dp.toPx()
+              val slot=(w-pad*2)/n; val bw=slot*0.46f; val depth=bw*0.45f; val skew=depth*0.6f
+              rows.forEachIndexed{i,r->
+                val cx=pad+slot*i+slot/2f
+                val bh=((r.prod/mp)*(baseY-topY)).toFloat().coerceAtLeast(4f)
+                val x0=cx-bw/2f; val x1=cx+bw/2f; val yTop=baseY-bh
+                val front=Path().apply{ moveTo(x0,baseY); lineTo(x0,yTop); lineTo(x1,yTop); lineTo(x1,baseY); close() }
+                drawPath(front,Brush.verticalGradient(listOf(AMBER,AMBER.copy(alpha=.55f)),yTop,baseY))
+                val side=Path().apply{ moveTo(x1,baseY); lineTo(x1,yTop); lineTo(x1+skew,yTop-skew); lineTo(x1+skew,baseY-skew); close() }
+                drawPath(side,AMBER.copy(alpha=.35f))
+                val topF=Path().apply{ moveTo(x0,yTop); lineTo(x1,yTop); lineTo(x1+skew,yTop-skew); lineTo(x0+skew,yTop-skew); close() }
+                drawPath(topF,AMBER.copy(alpha=.85f))
+                val dayLab=tm.measure(LocalDate.parse(r.date).format(DateTimeFormatter.ofPattern("EEE")),TextStyle(color=DIM,fontSize=10.sp,fontFamily=FontFamily.Monospace))
+                drawText(dayLab,topLeft=Offset(cx-dayLab.size.width/2f,baseY+6.dp.toPx()))
+                val vLab=tm.measure("%.0f".format(r.prod),TextStyle(color=WHITE,fontSize=10.sp,fontFamily=FontFamily.Monospace,fontWeight=FontWeight.Bold))
+                drawText(vLab,topLeft=Offset(cx-vLab.size.width/2f,yTop-skew-14.dp.toPx())) }
+            }
+          }
+
           /** The main place to use your recorded/imported history: lifetime totals, a month-by-month chart, a 12-month
            *  extrapolation and a straight-line battery health projection. Firms up the more months you have logged. */
           @Composable fun ColumnScope.YearInDataCard(sp:SharedPreferences){
@@ -842,10 +868,10 @@ jobs:
                 Spacer(Modifier.height(8.dp))
                 Row(Modifier.fillMaxWidth(),Arrangement.spacedBy(8.dp)){
                   Kpi("BAT CHARGE",x.totChg,GREEN,I_BAT,Modifier.weight(1f),"kWh",0); Kpi("BAT DISCHARGE",x.totDis,GREEN,I_BAT,Modifier.weight(1f),"kWh",0) }
-          
+
                 Text("Month by month (${mt.size} recorded)",fontSize=12.sp,fontWeight=FontWeight.SemiBold,color=WHITE,modifier=Modifier.padding(top=16.dp))
                 MonthBars(mt.take(12).reversed())
-          
+
                 if(proj!=null){
                   Text(if(proj.full) "Next 12 months, if it repeats the last 12" else "Next 12 months, extrapolated from ${proj.months} recorded month(s)",
                     fontSize=12.sp,fontWeight=FontWeight.SemiBold,color=WHITE,modifier=Modifier.padding(top=16.dp))
@@ -854,7 +880,7 @@ jobs:
                     Kpi("NET COST",proj.cost,if(proj.cost<=0) GREEN else AMBER,I_GRID,Modifier.weight(1f),cur,0) }
                   Text(if(proj.full) "Based on the last 12 recorded or imported months, exactly." else "Scaled up from ${proj.months} month(s) of data \u2013 this firms up as more months are logged.",fontSize=11.sp,color=DIM,modifier=Modifier.padding(top=6.dp))
                 }
-          
+
                 if(soh!=null){
                   Text("Battery health projection",fontSize=12.sp,fontWeight=FontWeight.SemiBold,color=WHITE,modifier=Modifier.padding(top=16.dp))
                   Text("State of health ${"%.1f".format(soh.now)}%, changing about ${"%.1f".format(soh.perYear)} pts/year."+
@@ -865,18 +891,18 @@ jobs:
               }
             }
           }
-          
+
           /** Adapts the 7-day on-device history into GraphEngine's series format for the Interactive Graph card. */ // CHANGED: new
-          fun historyGraphSeries():List<GraphSeries>{
+          fun historyGraphSeries(style:GraphStyle=GraphStyle.LINE):List<GraphSeries>{ // CHANGED: style param so the card can offer more than a line graph
             val pts=History.pts.toList()
             return listOf(
-              GraphSeries("pv","Solar","W",AMBER,pts.map{GraphSample(it.t,it.pv.toDouble())}),
-              GraphSeries("bat","Battery","W",GREEN,pts.map{GraphSample(it.t,it.bat.toDouble())}),
-              GraphSeries("grid","Grid","W",CYAN,pts.map{GraphSample(it.t,it.grid.toDouble())}),
-              GraphSeries("load","Load","W",VIOLET,pts.map{GraphSample(it.t,it.load.toDouble())}),
-              GraphSeries("soc","SOC","%",PINK,pts.map{GraphSample(it.t,it.soc.toDouble())}))
+              GraphSeries("pv","Solar","W",AMBER,pts.map{GraphSample(it.t,it.pv.toDouble())},style=style),
+              GraphSeries("bat","Battery","W",GREEN,pts.map{GraphSample(it.t,it.bat.toDouble())},style=style),
+              GraphSeries("grid","Grid","W",CYAN,pts.map{GraphSample(it.t,it.grid.toDouble())},style=style),
+              GraphSeries("load","Load","W",VIOLET,pts.map{GraphSample(it.t,it.load.toDouble())},style=style),
+              GraphSeries("soc","SOC","%",PINK,pts.map{GraphSample(it.t,it.soc.toDouble())},style=style))
           }
-          
+
           @Composable fun ColumnScope.ExtrasTab(sp:SharedPreferences,onWall:()->Unit){
             val ctx=LocalContext.current; val scope=rememberCoroutineScope()
             val live=Store.d
@@ -902,9 +928,9 @@ jobs:
             val x=live?:DEMO[0].second
             var dFrom by remember{mutableStateOf(LocalDate.now().withDayOfMonth(1).toString())}
             var dTo by remember{mutableStateOf(LocalDate.now().toString())}
-          
+
             YearInDataCard(sp)
-          
+
             val fsum=fr?.rows?.firstOrNull()?.let{ "Today "+"%.0f".format(it.prod)+" kWh \u00B7 net "+"%+.0f".format(it.net) }?:""
             Section("SOLAR FORECAST (7 DAYS)",I_SOL,AMBER,summary=fsum){
               if(fr==null) Text("Loading forecast\u2026 (needs internet). Check latitude and longitude in Settings.",fontSize=12.sp,color=DIM)
@@ -918,23 +944,21 @@ jobs:
                     Kpi("TOMORROW NET",f.rows[1].net,if(f.rows[1].net>=0) CYAN else RED,I_GRID,Modifier.weight(1f),"kWh",1)
                     Kpi("7-DAY NET",f.rows.sumOf{it.net},if(f.rows.sumOf{it.net}>=0) CYAN else RED,I_GRID,Modifier.weight(1f),"kWh",0) }
                   Spacer(Modifier.height(10.dp))
-                  val mp=maxOf(1.0,f.rows.maxOf{it.prod})
-                  Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
-                    Text("Day",fontSize=10.sp,color=DIM,modifier=Modifier.width(52.dp)); Text("Production (kWh)",fontSize=10.sp,color=DIM,modifier=Modifier.weight(1f))
-                    Text("Net kWh",fontSize=10.sp,color=DIM,textAlign=TextAlign.End,modifier=Modifier.width(54.dp)); Text("Value",fontSize=10.sp,color=DIM,textAlign=TextAlign.End,modifier=Modifier.width(54.dp)) }
+                  Forecast3D(f.rows) // CHANGED: isometric 3D bar chart replaces the flat progress-bar list
+                  Row(Modifier.fillMaxWidth().padding(top=6.dp),verticalAlignment=Alignment.CenterVertically){
+                    Text("Day",fontSize=10.sp,color=DIM,modifier=Modifier.width(52.dp)); Text("Net kWh",fontSize=10.sp,color=DIM,textAlign=TextAlign.End,modifier=Modifier.weight(1f))
+                    Text("Value",fontSize=10.sp,color=DIM,textAlign=TextAlign.End,modifier=Modifier.width(60.dp)) }
                   f.rows.forEach{ r->
-                    Row(Modifier.fillMaxWidth().padding(vertical=4.dp),verticalAlignment=Alignment.CenterVertically){
+                    Row(Modifier.fillMaxWidth().padding(vertical=3.dp),verticalAlignment=Alignment.CenterVertically){
                       Text(LocalDate.parse(r.date).format(DateTimeFormatter.ofPattern("EEE d")),fontSize=11.sp,color=WHITE,modifier=Modifier.width(52.dp))
-                      Box(Modifier.weight(1f).height(6.dp).clip(RoundedCornerShape(3.dp)).background(TRACK)){ Box(Modifier.fillMaxWidth((r.prod/mp).toFloat().coerceIn(0.02f,1f)).fillMaxHeight().background(AMBER)) }
-                      Text("%.0f".format(r.prod),fontSize=11.sp,fontFamily=FontFamily.Monospace,color=AMBER,textAlign=TextAlign.End,modifier=Modifier.width(34.dp))
-                      Text("%+.0f".format(r.net),fontSize=11.sp,fontFamily=FontFamily.Monospace,color=if(r.net>=0) CYAN else RED,textAlign=TextAlign.End,modifier=Modifier.width(54.dp))
-                      Text(nv(r.net),fontSize=11.sp,fontFamily=FontFamily.Monospace,color=WHITE,textAlign=TextAlign.End,modifier=Modifier.width(54.dp)) } }
+                      Text("%+.0f".format(r.net),fontSize=11.sp,fontFamily=FontFamily.Monospace,color=if(r.net>=0) CYAN else RED,textAlign=TextAlign.End,modifier=Modifier.weight(1f))
+                      Text(nv(r.net),fontSize=11.sp,fontFamily=FontFamily.Monospace,color=WHITE,textAlign=TextAlign.End,modifier=Modifier.width(60.dp)) } }
                   if(live!=null) Text("Today so far: ${"%.1f".format(live.yld)} kWh of ${"%.0f".format(f.rows[0].prod)} forecast.",fontSize=12.sp,color=WHITE,modifier=Modifier.padding(top=8.dp))
                   Text("Production = ${"%.1f".format(f.k)} kWh per kWh/m\u00B2 of sun (${f.note}${if(f.n>0) ", fit \u00B1"+(f.err*100).toInt()+"%" else ""}). Net export = production \u2212 typical use (${"%.0f".format(f.cons)} kWh/day) \u2212 battery charging (${"%.1f".format(f.bat)} kWh/day). The model re-learns as more days are recorded.",fontSize=11.sp,color=DIM,modifier=Modifier.padding(top=6.dp))
                 }
               }
             }
-          
+
             Section("SUNRISE OUTLOOK (IF THE GRID FAILS)",I_SOL,AMBER,expanded=true){
               Text("Battery $soc%, reserve $res%. Uses your usual load for each hour and the hourly sun forecast.",fontSize=11.sp,color=DIM)
               if(src==null) Text("Add your latitude and longitude in Settings for the forecast.",fontSize=12.sp,color=AMBER)
@@ -962,12 +986,12 @@ jobs:
                 else "Heaviest recent night needs about ${"%.0f".format(needM/(0.94*resF))} kWh of battery.",fontSize=12.sp,color=if(startM<=100) GREEN else AMBER)
               Text("Uses your real load between the grid start and sun takeover, 94% efficiency and your ${res}% reserve. Average import is what the grid supplied in that window.",fontSize=11.sp,color=DIM,modifier=Modifier.padding(top=4.dp))
             }
-          
+
             LoadInsightsCard(sp)
             ApplianceSignaturesCard(sp) // CHANGED: new data-analysis card
             AppliancesCard(sp)
             OffGridCard(sp)
-          
+
             var confirm by remember{mutableStateOf(false)}
             var smMsg by remember{mutableStateOf("")}
             val host=sp.getString("h","")!!.trim(); val dl=sp.getString("d","")!!.trim(); val sn=sp.getString("s","")!!.trim()
@@ -1001,7 +1025,7 @@ jobs:
               if(smMsg.isNotEmpty()) Text(smMsg,fontSize=12.sp,color=WHITE)
               if(sp.getString("sm_on","0")=="1") Text("Storm mode is ON. Remember to restore normal settings afterwards.",fontSize=12.sp,color=AMBER)
             }
-          
+
             val ph=panelHealth(); val ct=cellTrend()
             Section("PANEL & BATTERY HEALTH",I_TMP,CYAN){
               val rows=ph?:listOf(SH("String 1",0.34,0.33),SH("String 2",0.27,0.34),SH("String 3",0.39,0.33))
@@ -1016,7 +1040,7 @@ jobs:
               if(ct!=null) Text("Battery cell spread: ${ct.first.toInt()} mV over the last 7 days vs ${ct.second.toInt()} mV before"+(if(ct.first>ct.second+30) " - rising, worth watching." else "."),fontSize=12.sp,color=if(ct.first>ct.second+30) AMBER else WHITE,modifier=Modifier.padding(top=8.dp))
               else Text("Cell spread trend needs 4 or more recorded days.",fontSize=11.sp,color=DIM,modifier=Modifier.padding(top=8.dp))
             }
-          
+
             Section("BATTERY DIAGNOSTICS",I_BAT,GREEN){
               Row(Modifier.fillMaxWidth(),Arrangement.spacedBy(8.dp)){
                 Kpi("BAT TEMP",x.tBat,AMBER,I_TMP,Modifier.weight(1f),"\u00B0C",0); Kpi("INV TEMP",x.tInv,AMBER,I_TMP,Modifier.weight(1f),"\u00B0C",0)
@@ -1027,9 +1051,9 @@ jobs:
                 Kpi("DELTA",(x.cellMaxV-x.cellMinV)*1000,AMBER,I_BAT,Modifier.weight(1f),"mV",0) }
               Text("Cell temperature ${"%.1f".format(x.cellTMin)} to ${"%.1f".format(x.cellTMax)} \u00B0C",fontSize=11.sp,color=DIM,modifier=Modifier.padding(top=8.dp))
             }
-          
+
             HealthTrendsCard(sp)
-          
+
             Section("BILL ESTIMATOR & TIME-OF-USE",I_GRID,BLUE){
               PrefField(sp,"fx","Fixed monthly charge","0")
               PrefField(sp,"rp","Peak import rate per kWh (0 = no peak rate)","0")
@@ -1050,7 +1074,7 @@ jobs:
                 Kpi("LAST MONTH",lastM?:0.0,GREEN,I_GRID,Modifier.weight(1f),cur,2) }
               Text("Month to date: import ${"%.0f".format(pr[2])} kWh, export ${"%.0f".format(pr[3])} kWh."+(if(share!=null&&rp>0) " Peak hours are ${(share*100).toInt()}% of your imports (last 7 days), so the import rate is blended." else "")+" Projection assumes the last 7 days continue. Last month comes from your imported Home Assistant data.",fontSize=11.sp,color=DIM,modifier=Modifier.padding(top=8.dp))
             }
-          
+
             Section("SAVINGS TODAY",I_SOL,GREEN){
               Row(Modifier.fillMaxWidth(),Arrangement.spacedBy(8.dp)){
                 Kpi("SAVED",x.cons*ri-(x.impDay*ri-x.expDay*re),GREEN,I_SOL,Modifier.weight(1f),cur,2)
@@ -1058,7 +1082,7 @@ jobs:
                 Kpi("EXPORT CREDIT",x.expDay*re,CYAN,I_GRID,Modifier.weight(1f),cur,2) }
               Text("Saved = what your consumption would cost at the import rate, minus grid cost, plus export credit. Set rates in Settings.",fontSize=11.sp,color=DIM,modifier=Modifier.padding(top=8.dp))
             }
-          
+
             Section("BILL COMPARE (CUSTOM RANGE)",I_GRID,BLUE){
               Row(Modifier.fillMaxWidth().padding(bottom=8.dp),Arrangement.spacedBy(6.dp)){
                 listOf("This month","Last month","Last 7 d","Last 30 d").forEachIndexed{i,t->
@@ -1082,14 +1106,14 @@ jobs:
                 Text("Days counted: ${r.exact} exact"+(if(r.est>0) ", ${r.est} estimated from monthly totals" else "")+(if(r.miss>0) ", ${r.miss} with no data" else "")+". Cost uses your imported bill data where available.",fontSize=11.sp,color=DIM,modifier=Modifier.padding(top=8.dp))
               } else Text("Enter dates as yyyy-mm-dd, with the end on or after the start.",fontSize=11.sp,color=RED,modifier=Modifier.padding(top=8.dp))
             }
-          
+
             val bw=if(src!=null&&fr!=null) bestWindow(src,fr.k,prof) else null
             Section("BEST TIME FOR BIG LOADS",I_SOL,AMBER,summary=bw?.let{ "%02d:00-%02d:00".format(it.start.hour,it.end.hour) }?:""){
               if(bw!=null) Text("Run the dryer, EV charger or dishwasher "+fmtT(bw.start)+" to "+fmtT(bw.end)+" - about ${"%.1f".format(bw.kw)} kW of spare solar.",fontSize=13.sp,color=GREEN)
               else Text("No strong solar surplus in the next 24 hours.",fontSize=13.sp,color=DIM)
               Text("Based on the forecast sun and your usual load for each hour.",fontSize=11.sp,color=DIM,modifier=Modifier.padding(top=6.dp))
             }
-          
+
             var hDay by remember{mutableStateOf(LocalDate.now().toString())} // CHANGED: moved here from the main landing tab
             Section("DAY LOOKUP (HISTORY SEARCH)",I_HIS,BLUE,expanded=false,summary=hDay){ // CHANGED: moved off the main landing, mirrors Bill Compare
               Row(Modifier.fillMaxWidth().padding(bottom=8.dp),Arrangement.spacedBy(6.dp)){
@@ -1110,11 +1134,15 @@ jobs:
                 Text((if(hr.exact>0) "Exact recorded/imported day." else if(hr.est>0) "Estimated from that month's totals." else "No data for this day."),fontSize=11.sp,color=DIM,modifier=Modifier.padding(top=8.dp))
               } else Text("Enter a date as yyyy-mm-dd.",fontSize=11.sp,color=RED,modifier=Modifier.padding(top=8.dp))
             }
-          
+
+            var graphStyle by remember{mutableStateOf(GraphStyle.LINE)} // CHANGED: user-selectable chart style for the Interactive Graph card
             Section("INTERACTIVE GRAPH",I_HIS,CYAN,expanded=false){ // CHANGED: new card wrapping the supplied GraphEngine component over 7-day history
-              GraphEngine(series=historyGraphSeries(),modifier=Modifier.fillMaxWidth().height(320.dp))
+              Row(Modifier.fillMaxWidth().padding(bottom=8.dp),Arrangement.spacedBy(6.dp)){ listOf("Line" to GraphStyle.LINE,"Area" to GraphStyle.AREA,"Step" to GraphStyle.STEP,"Scatter" to GraphStyle.SCATTER).forEach{ (t,s)-> // CHANGED: chart style picker
+                Button({graphStyle=s},Modifier.weight(1f),contentPadding=PaddingValues(2.dp),
+                  colors=ButtonDefaults.buttonColors(containerColor=if(s==graphStyle) CYAN else TILE,contentColor=if(s==graphStyle) Color.Black else WHITE)){Text(t,fontSize=12.sp)} } }
+              GraphEngine(series=historyGraphSeries(graphStyle),modifier=Modifier.fillMaxWidth().height(320.dp)) // CHANGED: pass the selected style
             }
-          
+
             val restore=rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()){ uri-> if(uri!=null) toast(ctx,Backup.restore(ctx,uri)) }
             Section("NOTIFICATIONS, DISPLAY & BACKUP",I_SET,VIOLET){
               PrefSwitch(sp,"ws","Weekly summary (Sundays, 6 pm)")
@@ -1125,7 +1153,7 @@ jobs:
               Text("Backup saves history, daily totals, imported months and settings to Downloads.",fontSize=11.sp,color=DIM)
             }
           }
-          
+
           @Composable fun WallScreen(x:Lux,rt:String,onExit:()->Unit){
             val ctx=LocalContext.current
             DisposableEffect(Unit){
