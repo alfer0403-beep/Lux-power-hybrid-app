@@ -3331,6 +3331,10 @@ jobs:
                   if(live!=null) Text(stateText(x.state),fontSize=12.sp,color=DIM)
                   if(Store.err.isNotEmpty()) Text(Store.err,fontSize=12.sp,color=AMBER)
                   if(!land){
+                  Section("BATTERY RUNTIME",I_BAT,GREEN,expanded=false,summary=rtx){ // CHANGED: new card so the runtime figure stays visible (as the summary) whether this card is open or closed
+                    Text(rtx,fontSize=28.sp,fontFamily=FontFamily.Monospace,fontWeight=FontWeight.Bold,color=GREEN) // CHANGED
+                    Text("Battery ${x.soc}% \u00B7 reserve $res% \u00B7 load ${kw(x.load)}",fontSize=12.sp,color=DIM,modifier=Modifier.padding(top=4.dp)) // CHANGED
+                  }
                   Section("DAILY ENERGY",I_SOL,AMBER,expanded=false,summary="%.1f".format(x.yld)+" kWh yield"){ // CHANGED: collapsed by default to simplify the landing page
                     Row(Modifier.fillMaxWidth(),Arrangement.spacedBy(8.dp)){ Kpi("YIELD",x.yld,AMBER,I_SOL,Modifier.weight(1f)); Kpi("USED",x.cons,VIOLET,I_HOME,Modifier.weight(1f))
                       Kpi("IMPORT",x.impDay,BLUE,I_GRID,Modifier.weight(1f)); Kpi("EXPORT",x.expDay,CYAN,I_GRID,Modifier.weight(1f)) }
@@ -3913,7 +3917,7 @@ jobs:
                 Pos(k,4f,8f,124f,64f){ GlassCard(I_SOL,AMBER,"Solar","%,d W".format(x.pv),"$solarPct%  S1 ${x.pv1} · S2 ${x.pv2} · S3 ${x.pv3} W") }
                 Pos(k,232f,36f,124f,60f){ GlassCard(I_HOME,loadCol,"Load","%,d W".format(x.load),"$loadPct% of inverter") }
                 Pos(k,4f,100f,124f,64f){ GlassCard(I_GRID,gridCol,gridLabel,"%,d W".format(gridW),"$gridPct% of home","%.0f V · %.2f Hz".format(x.vGrid,x.fGrid)) }
-                Pos(k,116f,186f,128f,62f){ GlassCard(I_BAT,GREEN,"Battery","${x.soc}%","%.1f V | %.1f A · $rt".format(x.vBat,chgA),"$cap kWh") } // CHANGED
+                Pos(k,116f,186f,170f,62f){ GlassCard(I_BAT,GREEN,"Battery","${x.soc}%",rt,"%.1f V | %.1f A \u00B7 $cap kWh".format(x.vBat,chgA)) } // CHANGED: runtime moved to its own line (was being clipped when amps went negative during an outage); V/A/capacity moved to the extra line, card widened 128->170 to fit
               }
             }
           }
